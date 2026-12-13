@@ -14,10 +14,22 @@ export interface MatchItem {
   source: 'device' | 'google-photos';
 }
 
+/** "Neden eşleşme yok?" sorusunu yanıtlamak için tarama sırasında toplanan sayılar. */
+export interface ScanStats {
+  /** İçinde en az bir yüz bulunan fotoğraf sayısı. */
+  withFace: number;
+  /** Hata verip atlanan fotoğraf sayısı ve ilk hatanın metni. */
+  failed: number;
+  firstError: string | null;
+  /** Eşiğin altında kalanlar dahil görülen en yüksek benzerlik. */
+  best: number;
+  threshold: number;
+}
+
 export type ScanState =
   | { phase: 'idle' }
-  | { phase: 'scanning'; processed: number; total: number }
-  | { phase: 'done'; processed: number; total: number; cancelled: boolean };
+  | { phase: 'scanning'; processed: number; total: number; stats?: ScanStats }
+  | { phase: 'done'; processed: number; total: number; cancelled: boolean; stats?: ScanStats };
 
 export type GooglePhotosState =
   | { phase: 'idle' }

@@ -5,7 +5,7 @@ import { queryClient } from '../api/queryClient';
 import { saveScanSummary } from './db';
 import { bestSimilarity } from './faceMatch';
 import { createMatch, getPhotoEmbeddings, requestAndroidNotificationPermission } from './scanLoop';
-import { getScanEntry, updateScanEntry, type MatchItem } from './scanStore';
+import { getScanEntry, updateScanEntry, type MatchItem, type ScanStats } from './scanStore';
 import { getMatchThreshold } from './settings';
 
 /*
@@ -19,12 +19,14 @@ interface Job {
   references: number[][];
   processed: number;
   matches: MatchItem[];
+  stats: Omit<ScanStats, 'threshold'>;
 }
 
 const jobs = new Map<string, Job>();
 let running = false;
 /** Galerideki fotoğraf sayısı; liste okunana kadar 0. */
 let total = 0;
+let threshold = 0;
 
 export async function startGalleryScan(
   friendId: string,
@@ -32,7 +34,12 @@ export async function startGalleryScan(
   color: string
 ): Promise<void> {
   if (jobs.has(friendId)) return;
-  jobs.set(friendId, { references, processed: 0, matches: [] });
+  jobs.set(friendId, {
+    references,
+    processed: 0,
+    matches: [],
+    stats: { withFace: 0, failed: 0, firstError: null, best: -1 },
+  });
   updateScanEntry(friendId, {
     error: null,
     matches: getScanEntry(friendId).matches.filter((m) => m.source !== 'device'),
@@ -52,7 +59,13 @@ export async function cancelGalleryScan(friendId: string): Promise<void> {
 async function finishJob(friendId: string, job: Job, cancelled: boolean): Promise<void> {
   jobs.delete(friendId);
   updateScanEntry(friendId, {
-    scanState: { phase: 'done', processed: job.processed, total, cancelled },
+    scanState: {
+      phase: 'done',
+      processed: job.processed,
+      total,
+      cancelled,
+      stats: { ...job.stats, threshold },
+    },
   });
   try {
     await saveScanSummary(friendId, {
@@ -91,10 +104,10 @@ async function startEngine(color: string): Promise<void> {
       .eq(MediaLibrary.AssetField.MEDIA_TYPE, MediaLibrary.MediaType.IMAGE)
       .orderBy({ key: MediaLibrary.AssetField.CREATION_TIME, ascending: false })
       .exeForMetadata();
-    const threshold = await getMatchThreshold();
+    threshold = await getMatchThreshold();
     total = metadata.length;
 
-    const run = () => runEngine(metadata, threshold, color);
+    const run = () => runEngine(metadata, color);
     if (Platform.OS === 'android') {
       await requestAndroidNotificationPermission();
       await BackgroundService.start(run, {
@@ -115,16 +128,12 @@ async function startEngine(color: string): Promise<void> {
   }
 }
 
-async function runEngine(
-  metadata: MediaLibrary.AssetMetadata[],
-  threshold: number,
-  color: string
-): Promise<void> {
+async function runEngine(metadata: MediaLibrary.AssetMetadata[], color: string): Promise<void> {
   const serviceStopped = () => Platform.OS === 'android' && !BackgroundService.isRunning();
 
   try {
     for (let index = 0; jobs.size > 0 && !serviceStopped(); index++) {
-      if (total > 0) await processPhoto(metadata[index % total].id, threshold);
+      if (total > 0) await processPhoto(metadata[index % total].id);
 
       for (const [friendId, job] of jobs) {
         if (job.processed >= total) await finishJob(friendId, job, false);
@@ -155,12 +164,18 @@ async function runEngine(
   }
 }
 
-async function processPhoto(assetId: string, threshold: number): Promise<void> {
+async function processPhoto(assetId: string): Promise<void> {
   let embeddings: number[][] = [];
+  let failure: string | null = null;
+  // Bozuk/okunamayan tek bir fotoğraf taramanın tamamını durdurmasın.
+  const report = (err: unknown) => {
+    failure = err instanceof Error ? err.message : String(err);
+    console.warn(`Fotoğraf taranamadı (${assetId}): ${failure}`);
+  };
   try {
     embeddings = await getPhotoEmbeddings(assetId);
-  } catch {
-    // Bozuk/okunamayan tek bir fotoğraf taramanın tamamını durdurmasın.
+  } catch (err) {
+    report(err);
   }
 
   let match: MatchItem | null = null;
@@ -169,8 +184,8 @@ async function processPhoto(assetId: string, threshold: number): Promise<void> {
     if (similarity >= threshold) {
       try {
         match ??= await createMatch(assetId, similarity);
-      } catch {
-        match = null;
+      } catch (err) {
+        report(err);
       }
     }
     // Beklerken bu iş iptal edilmiş olabilir.
@@ -187,8 +202,19 @@ async function processPhoto(assetId: string, threshold: number): Promise<void> {
     }
 
     job.processed++;
+    if (embeddings.length > 0) job.stats.withFace++;
+    if (failure) {
+      job.stats.failed++;
+      job.stats.firstError ??= failure;
+    }
+    job.stats.best = Math.max(job.stats.best, similarity);
     updateScanEntry(friendId, {
-      scanState: { phase: 'scanning', processed: job.processed, total },
+      scanState: {
+        phase: 'scanning',
+        processed: job.processed,
+        total,
+        stats: { ...job.stats, threshold },
+      },
     });
   }
 }

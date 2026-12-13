@@ -254,6 +254,16 @@ export default function ScanScreen() {
         </View>
       )}
 
+      {scanState.phase !== 'idle' && scanState.stats && (
+        <Text style={styles.progressText} selectable>
+          Yüz bulunan: {scanState.stats.withFace} · Hata: {scanState.stats.failed} · En yüksek
+          benzerlik:{' '}
+          {scanState.stats.best < 0 ? 'yok' : `${(scanState.stats.best * 100).toFixed(0)}%`} (eşik{' '}
+          {(scanState.stats.threshold * 100).toFixed(0)}%)
+          {scanState.stats.firstError ? `\nİlk hata: ${scanState.stats.firstError}` : ''}
+        </Text>
+      )}
+
       {matches.length > 0 && (
         <Text style={styles.resultSummary}>{matches.length} eşleşme bulundu.</Text>
       )}
