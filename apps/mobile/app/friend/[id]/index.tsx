@@ -26,8 +26,12 @@ import {
 import { apiClient } from '../../../src/api/client';
 import { Avatar } from '../../../src/components/Avatar';
 import { Button } from '../../../src/components/Button';
-import { deleteFaceProfile, getFaceProfile, saveFaceProfile } from '../../../src/faceMatch/db';
-import { tryGetFaceEmbedding } from '../../../src/faceMatch/faceMatch';
+import { FacePhotos } from '../../../src/components/FacePhotos';
+import { deleteFaceData, getScanSummary, setProfileReference } from '../../../src/faceMatch/db';
+import { loadFaceReferences } from '../../../src/faceMatch/references';
+import { updateScanEntry } from '../../../src/faceMatch/scanStore';
+import { cancelGalleryScan } from '../../../src/faceMatch/galleryScan';
+import { tryGetReferenceFace } from '../../../src/faceMatch/faceMatch';
 import { radius, spacing, type Theme } from '../../../src/theme/theme';
 import { useTheme } from '../../../src/theme/ThemeContext';
 
@@ -48,9 +52,16 @@ export default function FriendDetailScreen() {
     enabled: Boolean(id),
   });
 
-  const { data: hasFaceProfile } = useQuery({
-    queryKey: ['faceProfile', id],
-    queryFn: async () => (await getFaceProfile(id)) !== null,
+  const { data: faceReferences } = useQuery({
+    queryKey: ['faceReferences', id],
+    queryFn: () => loadFaceReferences(id, data?.photoUrl),
+    enabled: Boolean(data),
+  });
+  const hasFaceProfile = Boolean(faceReferences?.length);
+
+  const { data: scanSummary } = useQuery({
+    queryKey: ['scanSummary', id],
+    queryFn: () => getScanSummary(id),
     enabled: Boolean(id),
   });
 
@@ -98,7 +109,7 @@ export default function FriendDetailScreen() {
     onSettled: () => {
       queryClient.invalidateQueries({ queryKey: ['friends'] });
       queryClient.invalidateQueries({ queryKey: ['friends', 'upcoming'] });
-      void deleteFaceProfile(id);
+      void cancelGalleryScan(id).then(() => deleteFaceData(id));
     },
   });
 
@@ -121,17 +132,13 @@ export default function FriendDetailScreen() {
     if (photoChanged) {
       (async () => {
         try {
-          const embedding = input.photoUrl ? await tryGetFaceEmbedding(input.photoUrl) : null;
-          if (embedding) {
-            await saveFaceProfile(id, embedding);
-          } else {
-            await deleteFaceProfile(id);
-            if (input.photoUrl) {
-              Alert.alert(
-                'Yüz bulunamadı',
-                'Bu fotoğrafta yüz tespit edilemedi, o yüzden "Galeride bul" kullanılamaz. Yüzün net göründüğü başka bir fotoğraf dene.'
-              );
-            }
+          const face = input.photoUrl ? await tryGetReferenceFace(input.photoUrl) : null;
+          await setProfileReference(id, face);
+          if (!face && input.photoUrl) {
+            Alert.alert(
+              'Yüz bulunamadı',
+              'Bu fotoğrafta yüz tespit edilemedi. Yüzün net göründüğü başka bir fotoğraf dene.'
+            );
           }
         } catch (err) {
           Alert.alert(
@@ -139,7 +146,9 @@ export default function FriendDetailScreen() {
             err instanceof Error ? err.message : 'Bilinmeyen bir hata oluştu.'
           );
         }
-        queryClient.invalidateQueries({ queryKey: ['faceProfile', id] });
+        updateScanEntry(id, { matches: [], scanState: { phase: 'idle' } });
+        queryClient.invalidateQueries({ queryKey: ['faceReferences', id] });
+        queryClient.invalidateQueries({ queryKey: ['scanSummary', id] });
       })();
     }
   }
@@ -172,7 +181,7 @@ export default function FriendDetailScreen() {
   }
 
   return (
-    <View style={styles.container}>
+    <ScrollView style={styles.screen} contentContainerStyle={styles.container}>
       <View style={styles.header}>
         <Avatar name={data.name} photoUrl={data.photoUrl} size={96} />
         <Text style={styles.name}>{data.name}</Text>
@@ -195,6 +204,13 @@ export default function FriendDetailScreen() {
           onPress={() => router.push({ pathname: '/friend/[id]/scan', params: { id } })}
         />
       )}
+      {hasFaceProfile && scanSummary && (
+        <Text style={styles.scanInfo}>
+          Son tarama {format(scanSummary.scannedAt, 'd MMMM HH:mm', { locale: tr })} ·{' '}
+          {scanSummary.processed} fotoğraf · {scanSummary.matches.length} eşleşme
+          {scanSummary.cancelled ? ' (yarıda kaldı)' : ''}
+        </Text>
+      )}
 
       <View style={styles.actions}>
         <Button
@@ -211,7 +227,9 @@ export default function FriendDetailScreen() {
           style={styles.action}
         />
       </View>
-    </View>
+
+      {faceReferences && <FacePhotos friendId={id} references={faceReferences} />}
+    </ScrollView>
   );
 }
 
@@ -259,7 +277,7 @@ function EditFriendForm({ friend, isSaving, onCancel, onSave }: EditFriendFormPr
       setShowPicker(false);
     }
     if (selected) {
-      setBirthDate(selected);
+      setBirthDate(parseDateOnly(toDateOnly(selected)));
     }
   }
 
@@ -429,6 +447,10 @@ const createStyles = ({ colors, typography }: Theme) =>
     doneButtonText: {
       color: colors.primary,
       fontWeight: '600',
+    },
+    scanInfo: {
+      ...typography.caption,
+      textAlign: 'center',
     },
     errorText: {
       color: colors.danger,

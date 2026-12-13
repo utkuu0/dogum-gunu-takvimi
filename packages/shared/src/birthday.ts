@@ -63,10 +63,14 @@ export function toDateOnly(date: Date): string {
 
 /**
  * "yyyy-MM-dd" (ya da API'nin döndürdüğü UTC gece yarısı ISO metni) değerini, aynı takvim
- * gününün yerel gece yarısı olan Date'e çevirir. new Date(value) UTC'nin batısında
+ * gününün yerel öğlen 12:00'si olan Date'e çevirir. new Date(value) UTC'nin batısında
  * bir önceki günü gösterir.
+ *
+ * Gece yarısı kullanılmıyor: Android tarih seçici geçmiş saat dilimi kurallarını (örn.
+ * Türkiye'de 2016 öncesi kış UTC+2) uygularken JS motoru uygulamayabiliyor. Aradaki
+ * bir saat, gece yarısında tutulan tarihi komşu güne kaydırır.
  */
 export function parseDateOnly(value: string): Date {
   const [year, month, day] = value.slice(0, 10).split('-').map(Number);
-  return new Date(year, month - 1, day);
+  return new Date(year, month - 1, day, 12);
 }

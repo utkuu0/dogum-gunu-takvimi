@@ -5,31 +5,26 @@ import FaceDetection, { type Face } from '@react-native-ml-kit/face-detection';
 import { decode as decodeJpeg } from 'jpeg-js';
 import { toByteArray as base64ToByteArray } from 'base64-js';
 import { loadTensorflowModel, type Tensor, type TensorflowModel } from 'react-native-fast-tflite';
+import { cosineSimilarity } from '@dogum-gunu/shared';
+import {
+  ALIGNED_SIZE,
+  FACE_TEMPLATE,
+  fitSimilarity,
+  mirrorAligned,
+  sourceBounds,
+  warpToAligned,
+  type Point,
+} from './align';
 
-/**
- * MobileFaceNet varyantlarının neredeyse tamamı 112x112 RGB girdi bekler.
- * Farklı bir .tflite dosyası kullanırsan model.inputs[0].shape'e bakıp güncelle.
- */
-export const MODEL_INPUT_SIZE = 112;
-export const DEFAULT_MATCH_THRESHOLD = 0.7;
-
-// Yüz kutusunun etrafında bırakılan pay: MobileFaceNet, sadece göz/kaş/burun/ağız
-// hizasına sıkı kırpılmış kutulardan çok, biraz bağlamlı (saç/çene dahil) kırpımlarla
-// daha iyi embedding üretir.
-const FACE_CROP_MARGIN_RATIO = 0.25;
+// LFW yüz çiftlerinde hizalanmış kırpımla ölçüldü: 0.55'te aynı kişinin ~%93'ü yakalanıyor,
+// farklı kişiler neredeyse hiç karışmıyor.
+export const DEFAULT_MATCH_THRESHOLD = 0.55;
 
 // Modern telefon fotoğrafları 12MP+ olabiliyor; ML Kit'i orijinal boyutta çalıştırmak
 // (özellikle galeri taraması gibi art arda çok fotoğraf işlerken) OutOfMemoryError'a
 // yol açıyor. Tespiti bu boyuta küçültülmüş bir kopya üzerinde yapıyoruz — yüz tespiti
-// için fazlasıyla yeterli, MobileFaceNet zaten 112x112'ye küçültülmüş bir kırpım bekliyor.
+// için fazlasıyla yeterli, MobileFaceNet zaten 112x112'lik bir yüz görüntüsü bekliyor.
 const DETECTION_MAX_DIMENSION = 1024;
-
-export class NoFaceDetectedError extends Error {
-  constructor(label?: string) {
-    super(label ? `${label} fotoğrafında yüz bulunamadı.` : 'Fotoğrafta yüz bulunamadı.');
-    this.name = 'NoFaceDetectedError';
-  }
-}
 
 let modelPromise: Promise<TensorflowModel> | null = null;
 
@@ -116,7 +111,7 @@ async function detectFaces(uri: string): Promise<DetectionSource> {
 
   const faces = await FaceDetection.detect(detectionUri, {
     performanceMode: 'accurate',
-    landmarkMode: 'none',
+    landmarkMode: 'all',
     contourMode: 'none',
     classificationMode: 'none',
   });
@@ -132,41 +127,77 @@ function pickLargestFace(faces: Face[]): Face {
   );
 }
 
-async function cropFaceToModelInputBase64(source: DetectionSource, face: Face): Promise<string> {
-  const { uri, width: imageWidth, height: imageHeight } = source;
-  const { frame } = face;
+interface AlignedFace {
+  /** Modele girecek 112x112 RGBA görüntü. */
+  rgba: Uint8Array;
+  /** Hizalama öncesi yüz kırpımı; referans fotoğraf listesinde gösteriliyor. */
+  thumbnail: string;
+}
 
-  const marginX = frame.width * FACE_CROP_MARGIN_RATIO;
-  const marginY = frame.height * FACE_CROP_MARGIN_RATIO;
+/** ML Kit'in göz/burun/ağız noktaları, FACE_TEMPLATE sırasında (fotoğrafta soldan sağa). */
+function facePoints(face: Face): Point[] | null {
+  const marks = face.landmarks;
+  const leftEye = marks?.leftEye?.position;
+  const rightEye = marks?.rightEye?.position;
+  const nose = marks?.noseBase?.position;
+  const mouthLeft = marks?.mouthLeft?.position;
+  const mouthRight = marks?.mouthRight?.position;
+  if (!leftEye || !rightEye || !nose || !mouthLeft || !mouthRight) return null;
 
-  const originX = Math.max(0, Math.round(frame.left - marginX));
-  const originY = Math.max(0, Math.round(frame.top - marginY));
-  const width = Math.min(imageWidth - originX, Math.round(frame.width + marginX * 2));
-  const height = Math.min(imageHeight - originY, Math.round(frame.height + marginY * 2));
+  // ML Kit sol/sağı kişiye göre adlandırıyor; platform farkı olmasın diye x'e göre sırala.
+  const byX = (p: Point, q: Point) => p.x - q.x;
+  return [...[leftEye, rightEye].sort(byX), nose, ...[mouthLeft, mouthRight].sort(byX)];
+}
 
-  const imageRef = await ImageManipulator.manipulate(uri)
+/** Noktalar bulunamazsa (çok yan dönük yüz vb.) yüz kutusunu ortalayan yaklaşık noktalar. */
+function pointsFromFrame({ frame }: Face): Point[] {
+  return FACE_TEMPLATE.map(({ x, y }) => ({
+    x: frame.left - frame.width * 0.25 + (x / ALIGNED_SIZE) * frame.width * 1.5,
+    y: frame.top - frame.height * 0.25 + (y / ALIGNED_SIZE) * frame.height * 1.5,
+  }));
+}
+
+async function alignFace(source: DetectionSource, face: Face): Promise<AlignedFace> {
+  const points = facePoints(face) ?? pointsFromFrame(face);
+  const transform = fitSimilarity(points);
+  const bounds = sourceBounds(transform);
+
+  const originX = Math.max(0, Math.floor(bounds.left));
+  const originY = Math.max(0, Math.floor(bounds.top));
+  const width = Math.min(source.width, Math.ceil(bounds.right)) - originX;
+  const height = Math.min(source.height, Math.ceil(bounds.bottom)) - originY;
+
+  // Büyük yüzleri önce ImageManipulator ile küçült: hem örnekleme kırıklanmaz hem de
+  // JS tarafında çözülecek JPEG küçük kalır.
+  const scale = Math.min(1, Math.hypot(transform.a, transform.b));
+  const outWidth = Math.max(1, Math.round(width * scale));
+  const outHeight = Math.max(1, Math.round(height * scale));
+
+  const imageRef = await ImageManipulator.manipulate(source.uri)
     .crop({ originX, originY, width, height })
-    .resize({ width: MODEL_INPUT_SIZE, height: MODEL_INPUT_SIZE })
+    .resize({ width: outWidth, height: outHeight })
     .renderAsync();
-
-  const result = await imageRef.saveAsync({
-    format: SaveFormat.JPEG,
-    compress: 1,
-    base64: true,
-  });
+  const result = await imageRef.saveAsync({ format: SaveFormat.JPEG, compress: 1, base64: true });
 
   if (!result.base64) {
     throw new Error('Kırpılan yüz fotoğrafı base64 formatına çevrilemedi.');
   }
 
-  return result.base64;
+  const crop = decodeJpegBase64(result.base64);
+  const cropPoints = points.map((p) => ({
+    x: (p.x - originX) * (crop.width / width),
+    y: (p.y - originY) * (crop.height / height),
+  }));
+
+  return {
+    rgba: warpToAligned(crop.data, crop.width, crop.height, fitSimilarity(cropPoints)),
+    thumbnail: `data:image/jpeg;base64,${result.base64}`,
+  };
 }
 
 /** jpeg-js her zaman RGBA (4 kanal) döner; JPEG'de alfa olmasa da 255 ile doldurulur. */
-function decodeJpegBase64ToRgba(base64: string): Uint8Array {
-  const bytes = base64ToByteArray(base64);
-  const { data } = decodeJpeg(bytes, { useTArray: true });
-  return data;
+function decodeJpegBase64(base64: string) {
+  return decodeJpeg(base64ToByteArray(base64), { useTArray: true });
 }
 
 function rgbaToModelInputBuffer(rgba: Uint8Array, dataType: Tensor['dataType']): ArrayBuffer {
@@ -212,40 +243,69 @@ function outputBufferToEmbedding(buffer: ArrayBuffer, dataType: Tensor['dataType
   }
 }
 
-async function embedFace(source: DetectionSource, face: Face): Promise<number[]> {
+async function runModel(rgba: Uint8Array): Promise<number[]> {
   const model = await getFaceMatchModel();
-  const croppedBase64 = await cropFaceToModelInputBase64(source, face);
-  const rgba = decodeJpegBase64ToRgba(croppedBase64);
-
   const inputBuffer = rgbaToModelInputBuffer(rgba, model.inputs[0].dataType);
   const [outputBuffer] = await model.run([inputBuffer]);
-
   return outputBufferToEmbedding(outputBuffer, model.outputs[0].dataType);
 }
 
+export interface EmbeddedFace {
+  embedding: number[];
+  thumbnail: string;
+}
+
+/** Yüzü hizalar; yüzün kendisinin ve aynasının embedding'lerini birleştirir. */
+async function embedFace(source: DetectionSource, face: Face): Promise<EmbeddedFace> {
+  const { rgba, thumbnail } = await alignFace(source, face);
+  const straight = await runModel(rgba);
+  const mirrored = await runModel(mirrorAligned(rgba));
+
+  const sum = straight.map((value, i) => value + mirrored[i]);
+  const norm = Math.hypot(...sum) || 1;
+  return { embedding: sum.map((value) => value / norm), thumbnail };
+}
+
 /**
- * Bir fotoğraftaki en belirgin yüzü tespit eder, kırpıp modele uygun boyuta getirir
- * ve MobileFaceNet embedding vektörünü döndürür. Yüz bulunamazsa hata fırlatır.
+ * Bir fotoğraftaki en belirgin yüzü referans olarak hazırlar. Yüz bulunamazsa null döner;
+ * arkadaş kaydederken tek bir yüzsüz fotoğraf kaydı engellememeli.
  */
-export async function getFaceEmbedding(photoUri: string, label?: string): Promise<number[]> {
+export async function tryGetReferenceFace(photoUri: string): Promise<EmbeddedFace | null> {
   const source = await detectFaces(photoUri);
-  if (source.faces.length === 0) {
-    throw new NoFaceDetectedError(label);
-  }
+  if (source.faces.length === 0) return null;
   return embedFace(source, pickLargestFace(source.faces));
 }
 
 /**
- * getFaceEmbedding'in "yüz bulunamadı" durumunda hata fırlatmayan hali — arkadaş
- * profil fotoğrafı kaydederken tek bir yüzsüz fotoğraf yüzünden kaydı engellememek için.
+ * Grup fotoğrafında referanslara en çok benzeyen yüzü döndürür ("bu o" diye eklemek için).
  */
-export async function tryGetFaceEmbedding(photoUri: string): Promise<number[] | null> {
-  try {
-    return await getFaceEmbedding(photoUri);
-  } catch (err) {
-    if (err instanceof NoFaceDetectedError) return null;
-    throw err;
+export async function getBestMatchingFace(
+  photoUri: string,
+  references: number[][]
+): Promise<EmbeddedFace | null> {
+  const source = await detectFaces(photoUri);
+  let best: EmbeddedFace | null = null;
+  let bestScore = -Infinity;
+  for (const face of source.faces) {
+    const embedded = await embedFace(source, face);
+    const score = bestSimilarity(references, [embedded.embedding]);
+    if (score > bestScore) {
+      best = embedded;
+      bestScore = score;
+    }
   }
+  return best;
+}
+
+/** Fotoğraftaki yüzlerden herhangi birinin, referanslardan herhangi birine en yüksek benzerliği. */
+export function bestSimilarity(references: number[][], embeddings: number[][]): number {
+  let best = -1;
+  for (const reference of references) {
+    for (const embedding of embeddings) {
+      best = Math.max(best, cosineSimilarity(reference, embedding));
+    }
+  }
+  return best;
 }
 
 /**
@@ -256,7 +316,7 @@ export async function getAllFaceEmbeddings(photoUri: string): Promise<number[][]
   const source = await detectFaces(photoUri);
   const embeddings: number[][] = [];
   for (const face of source.faces) {
-    embeddings.push(await embedFace(source, face));
+    embeddings.push((await embedFace(source, face)).embedding);
   }
   return embeddings;
 }

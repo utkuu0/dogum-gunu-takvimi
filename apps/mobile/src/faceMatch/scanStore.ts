@@ -42,7 +42,6 @@ const DEFAULT_ENTRY: ScanEntry = {
 
 const stores = new Map<string, ScanEntry>();
 const listeners = new Map<string, Set<(entry: ScanEntry) => void>>();
-const cancelFlags = new Map<string, boolean>();
 
 export function getScanEntry(friendId: string): ScanEntry {
   return stores.get(friendId) ?? DEFAULT_ENTRY;
@@ -60,12 +59,4 @@ export function subscribeScanEntry(friendId: string, listener: (entry: ScanEntry
   }
   listeners.get(friendId)!.add(listener);
   return () => listeners.get(friendId)?.delete(listener);
-}
-
-export function setCancelRequested(friendId: string, value: boolean): void {
-  cancelFlags.set(friendId, value);
-}
-
-export function isCancelRequested(friendId: string): boolean {
-  return cancelFlags.get(friendId) ?? false;
 }

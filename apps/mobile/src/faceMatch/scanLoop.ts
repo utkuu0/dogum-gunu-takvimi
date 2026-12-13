@@ -1,75 +1,31 @@
 import { PermissionsAndroid, Platform } from 'react-native';
 import * as MediaLibrary from 'expo-media-library';
-import { cosineSimilarity } from '@dogum-gunu/shared';
 import { getCachedScan, setCachedScan } from './db';
-import { createThumbnail, getAllFaceEmbeddings } from './faceMatch';
+import { bestSimilarity, createThumbnail, getAllFaceEmbeddings } from './faceMatch';
 import { downloadPickedItem, type PickedMediaItem } from './googlePhotosPicker';
 import type { MatchItem } from './scanStore';
 
-export interface RunScanLoopParams {
-  referenceEmbedding: number[];
-  metadata: MediaLibrary.AssetMetadata[];
-  threshold: number;
-  shouldStop: () => boolean;
-  onProgress: (processed: number, total: number) => void;
-  onMatches: (matches: MatchItem[]) => void;
+/** Fotoğraftaki yüzlerin embedding'leri; daha önce taranmışsa önbellekten gelir. */
+export async function getPhotoEmbeddings(assetId: string): Promise<number[][]> {
+  const cached = await getCachedScan(assetId);
+  if (cached) return cached.embeddings;
+
+  const uri = await new MediaLibrary.Asset(assetId).getUri();
+  const embeddings = await getAllFaceEmbeddings(uri);
+  await setCachedScan(assetId, { faceCount: embeddings.length, embeddings });
+  return embeddings;
 }
 
-export async function runScanLoop({
-  referenceEmbedding,
-  metadata,
-  threshold,
-  shouldStop,
-  onProgress,
-  onMatches,
-}: RunScanLoopParams): Promise<{ processed: number; cancelled: boolean }> {
-  const found: MatchItem[] = [];
-  let processed = 0;
-
-  for (let i = 0; i < metadata.length; i++) {
-    if (shouldStop()) break;
-
-    const assetId = metadata[i].id;
-
-    try {
-      let embeddings: number[][];
-      const cached = await getCachedScan(assetId);
-
-      if (cached) {
-        embeddings = cached.embeddings;
-      } else {
-        const asset = new MediaLibrary.Asset(assetId);
-        const uri = await asset.getUri();
-        embeddings = await getAllFaceEmbeddings(uri);
-        await setCachedScan(assetId, { faceCount: embeddings.length, embeddings });
-      }
-
-      const bestSimilarity = embeddings.reduce(
-        (best, embedding) => Math.max(best, cosineSimilarity(referenceEmbedding, embedding)),
-        -1
-      );
-
-      if (bestSimilarity >= threshold) {
-        const asset = new MediaLibrary.Asset(assetId);
-        const uri = await asset.getUri();
-        let thumbnailUri = uri;
-        try {
-          thumbnailUri = await createThumbnail(uri);
-        } catch {
-          // Thumbnail üretilemezse orijinal görseli kullan (yavaş ama çalışır).
-        }
-        found.push({ assetId, uri, thumbnailUri, similarity: bestSimilarity, source: 'device' });
-        onMatches([...found].sort((a, b) => b.similarity - a.similarity));
-      }
-    } catch {
-      // Bozuk/okunamayan tek bir fotoğraf taramanın tamamını durdurmasın.
-    }
-
-    processed = i + 1;
-    onProgress(processed, metadata.length);
+/** Eşleşen bir galeri fotoğrafını sonuç listesinde gösterilecek hale getirir. */
+export async function createMatch(assetId: string, similarity: number): Promise<MatchItem> {
+  const uri = await new MediaLibrary.Asset(assetId).getUri();
+  let thumbnailUri = uri;
+  try {
+    thumbnailUri = await createThumbnail(uri);
+  } catch {
+    // Thumbnail üretilemezse orijinal görseli kullan (yavaş ama çalışır).
   }
-
-  return { processed, cancelled: shouldStop() };
+  return { assetId, uri, thumbnailUri, similarity, source: 'device' };
 }
 
 /**
@@ -79,7 +35,7 @@ export async function runScanLoop({
  */
 export async function matchGooglePhotosItems(
   items: PickedMediaItem[],
-  referenceEmbedding: number[],
+  references: number[][],
   threshold: number,
   accessToken: string,
   onProgress: (processed: number, total: number) => void
@@ -92,12 +48,9 @@ export async function matchGooglePhotosItems(
       const localUri = await downloadPickedItem(item, accessToken);
       const embeddings = await getAllFaceEmbeddings(localUri);
 
-      const bestSimilarity = embeddings.reduce(
-        (best, embedding) => Math.max(best, cosineSimilarity(referenceEmbedding, embedding)),
-        -1
-      );
+      const similarity = bestSimilarity(references, embeddings);
 
-      if (bestSimilarity >= threshold) {
+      if (similarity >= threshold) {
         let thumbnailUri = localUri;
         try {
           thumbnailUri = await createThumbnail(localUri);
@@ -108,7 +61,7 @@ export async function matchGooglePhotosItems(
           assetId: `gphotos-${item.id}`,
           uri: localUri,
           thumbnailUri,
-          similarity: bestSimilarity,
+          similarity,
           source: 'google-photos',
         });
       }

@@ -19,6 +19,7 @@ import { format } from 'date-fns';
 import { tr } from 'date-fns/locale';
 import {
   getNextBirthdayInfo,
+  parseDateOnly,
   toDateOnly,
   type Birthday,
   type CreateFriendInput,
@@ -26,8 +27,8 @@ import {
 } from '@dogum-gunu/shared';
 import { apiClient } from '../../src/api/client';
 import { Button } from '../../src/components/Button';
-import { saveFaceProfile } from '../../src/faceMatch/db';
-import { tryGetFaceEmbedding } from '../../src/faceMatch/faceMatch';
+import { setProfileReference } from '../../src/faceMatch/db';
+import { tryGetReferenceFace } from '../../src/faceMatch/faceMatch';
 import {
   hasShownNotificationPrompt,
   markNotificationPromptShown,
@@ -103,11 +104,11 @@ export default function NewFriendScreen() {
 
   async function handleCreated(friendId: string, photo: string | null | undefined) {
     try {
-      const embedding = photo ? await tryGetFaceEmbedding(photo) : null;
-      if (embedding) {
-        await saveFaceProfile(friendId, embedding);
+      const face = photo ? await tryGetReferenceFace(photo) : null;
+      if (face) {
+        await setProfileReference(friendId, face);
         // Detay ekranı profil yazılmadan açıldıysa "Galeride bul" butonu görünsün.
-        queryClient.invalidateQueries({ queryKey: ['faceProfile', friendId] });
+        queryClient.invalidateQueries({ queryKey: ['faceReferences', friendId] });
       } else if (photo) {
         Alert.alert(
           'Yüz bulunamadı',
@@ -169,7 +170,7 @@ export default function NewFriendScreen() {
       setShowPicker(false);
     }
     if (selected) {
-      setBirthDate(selected);
+      setBirthDate(parseDateOnly(toDateOnly(selected)));
     }
   }
 
@@ -219,7 +220,7 @@ export default function NewFriendScreen() {
         </Pressable>
         {showPicker && (
           <DateTimePicker
-            value={birthDate ?? new Date(2000, 0, 1)}
+            value={birthDate ?? parseDateOnly('2000-01-01')}
             mode="date"
             display={Platform.OS === 'ios' ? 'spinner' : 'default'}
             maximumDate={new Date()}

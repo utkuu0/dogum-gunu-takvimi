@@ -1,7 +1,9 @@
 import * as SecureStore from 'expo-secure-store';
 import { DEFAULT_MATCH_THRESHOLD } from './faceMatch';
 
-const MATCH_THRESHOLD_KEY = 'dogumgunu_match_threshold';
+// Kırpma yöntemi değişince benzerlik ölçeği de değişir; eski kayıtlı eşik kullanılmasın diye
+// anahtar sürümlü.
+const MATCH_THRESHOLD_KEY = 'dogumgunu_match_threshold_v2';
 
 export async function getMatchThreshold(): Promise<number> {
   const stored = await SecureStore.getItemAsync(MATCH_THRESHOLD_KEY);

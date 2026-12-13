@@ -3,6 +3,7 @@ import {
   ActivityIndicator,
   Alert,
   Image,
+  type ImageStyle,
   Modal,
   Platform,
   Pressable,
@@ -11,13 +12,18 @@ import {
   Text,
   View,
 } from 'react-native';
-import * as MediaLibrary from 'expo-media-library';
 import * as WebBrowser from 'expo-web-browser';
-import BackgroundService from 'react-native-background-actions';
 import { useLocalSearchParams } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { Button } from '../../../src/components/Button';
-import { clearScanCache, getFaceProfile } from '../../../src/faceMatch/db';
+import { queryClient } from '../../../src/api/queryClient';
+import {
+  addFaceReference,
+  clearScanCache,
+  getFaceReferences,
+  getScanSummary,
+} from '../../../src/faceMatch/db';
+import { getBestMatchingFace } from '../../../src/faceMatch/faceMatch';
 import {
   GooglePhotosAuthCancelledError,
   connectGooglePhotos,
@@ -29,16 +35,11 @@ import {
   listPickedItems,
   waitForSelection,
 } from '../../../src/faceMatch/googlePhotosPicker';
-import {
-  matchGooglePhotosItems,
-  requestAndroidNotificationPermission,
-  runScanLoop,
-} from '../../../src/faceMatch/scanLoop';
+import { matchGooglePhotosItems } from '../../../src/faceMatch/scanLoop';
+import { cancelGalleryScan, startGalleryScan } from '../../../src/faceMatch/galleryScan';
 import { getMatchThreshold } from '../../../src/faceMatch/settings';
 import {
   getScanEntry,
-  isCancelRequested,
-  setCancelRequested,
   subscribeScanEntry,
   updateScanEntry,
   type MatchItem,
@@ -53,9 +54,8 @@ export default function ScanScreen() {
   const styles = useMemo(() => createStyles(theme), [theme]);
   const { id } = useLocalSearchParams<{ id: string }>();
   const [entry, setEntry] = useState<ScanEntry>(() => getScanEntry(id));
-  const [referenceEmbedding, setReferenceEmbedding] = useState<number[] | null | 'loading'>(
-    'loading'
-  );
+  const [references, setReferences] = useState<number[][] | 'loading'>('loading');
+  const [confirming, setConfirming] = useState(false);
   const [previewUri, setPreviewUri] = useState<string | null>(null);
 
   useEffect(() => {
@@ -63,144 +63,55 @@ export default function ScanScreen() {
   }, [id]);
 
   useEffect(() => {
-    getFaceProfile(id).then(setReferenceEmbedding);
+    getFaceReferences(id).then((list) => setReferences(list.map((r) => r.embedding)));
+  }, [id]);
+
+  /** Kullanıcının onayladığı eşleşmeyi referanslara ekler; yeni görünümü de tanınır. */
+  async function confirmMatch(uri: string) {
+    if (references === 'loading') return;
+    setConfirming(true);
+    try {
+      const face = await getBestMatchingFace(uri, references);
+      if (!face) {
+        Alert.alert('Yüz bulunamadı', 'Bu fotoğraf eklenemedi.');
+        return;
+      }
+      await addFaceReference(id, face);
+      setReferences([...references, face.embedding]);
+      queryClient.invalidateQueries({ queryKey: ['faceReferences', id] });
+      setPreviewUri(null);
+      Alert.alert(
+        'Eklendi',
+        'Galeriyi tekrar tararsan bu görünümüne benzeyen fotoğraflar da bulunur. Önceden taranan fotoğraflar hızlı geçilir.'
+      );
+    } catch (err) {
+      Alert.alert('Eklenemedi', err instanceof Error ? err.message : 'Bilinmeyen hata.');
+    } finally {
+      setConfirming(false);
+    }
+  }
+
+  // Uygulama kapatılıp açıldıysa son taramanın sonucunu geri getir.
+  useEffect(() => {
+    getScanSummary(id)
+      .then((summary) => {
+        if (!summary || getScanEntry(id).scanState.phase !== 'idle') return;
+        const { processed, total, cancelled, matches } = summary;
+        updateScanEntry(id, {
+          matches,
+          scanState: { phase: 'done', processed, total, cancelled },
+        });
+      })
+      .catch(() => {});
   }, [id]);
 
   async function startScan() {
-    if (referenceEmbedding === 'loading' || !referenceEmbedding) return;
-
-    const mediaPermission = await MediaLibrary.requestPermissionsAsync();
-    if (!mediaPermission.granted) {
-      Alert.alert('İzin gerekli', 'Galeriyi tarayabilmek için medya erişim izni vermelisin.');
-      return;
-    }
-
-    updateScanEntry(id, {
-      error: null,
-      matches: getScanEntry(id).matches.filter((m) => m.source !== 'device'),
-    });
-    setCancelRequested(id, false);
-
-    let metadata;
-    try {
-      metadata = await new MediaLibrary.Query()
-        .eq(MediaLibrary.AssetField.MEDIA_TYPE, MediaLibrary.MediaType.IMAGE)
-        .orderBy({ key: MediaLibrary.AssetField.CREATION_TIME, ascending: false })
-        .exeForMetadata();
-    } catch (err) {
-      updateScanEntry(id, { error: err instanceof Error ? err.message : 'Galeri okunamadı.' });
-      return;
-    }
-
-    const threshold = await getMatchThreshold();
-    const total = metadata.length;
-    updateScanEntry(id, { scanState: { phase: 'scanning', processed: 0, total } });
-
-    const updateProgress = (processed: number, totalCount: number) => {
-      updateScanEntry(id, { scanState: { phase: 'scanning', processed, total: totalCount } });
-    };
-
-    const mergeMatches = (deviceMatches: MatchItem[]) => {
-      const others = getScanEntry(id).matches.filter((m) => m.source !== 'device');
-      updateScanEntry(id, {
-        matches: [...others, ...deviceMatches].sort((a, b) => b.similarity - a.similarity),
-      });
-    };
-
-    if (Platform.OS === 'android') {
-      await requestAndroidNotificationPermission();
-
-      try {
-        await BackgroundService.start(
-          async () => {
-            try {
-              const result = await runScanLoop({
-                referenceEmbedding,
-                metadata,
-                threshold,
-                shouldStop: () => !BackgroundService.isRunning(),
-                onProgress: (processed, totalCount) => {
-                  updateProgress(processed, totalCount);
-                  BackgroundService.updateNotification({
-                    taskDesc: `${processed} / ${totalCount} fotoğraf tarandı`,
-                    progressBar: { max: totalCount, value: processed, indeterminate: false },
-                  }).catch(() => {});
-                },
-                onMatches: mergeMatches,
-              });
-
-              updateScanEntry(id, {
-                scanState: {
-                  phase: 'done',
-                  processed: result.processed,
-                  total,
-                  cancelled: result.cancelled,
-                },
-              });
-            } catch (err) {
-              updateScanEntry(id, {
-                error:
-                  err instanceof Error
-                    ? err.message
-                    : 'Tarama sırasında beklenmeyen bir hata oluştu.',
-                scanState: { phase: 'done', processed: 0, total, cancelled: true },
-              });
-            } finally {
-              if (BackgroundService.isRunning()) {
-                await BackgroundService.stop();
-              }
-            }
-          },
-          {
-            taskName: `GaleriTaramasi-${id}`,
-            taskTitle: 'Galeri taranıyor',
-            taskDesc: `0 / ${total} fotoğraf tarandı`,
-            taskIcon: { name: 'ic_launcher', type: 'mipmap' },
-            color: colors.primary,
-            foregroundServiceType: ['dataSync'],
-            progressBar: { max: total, value: 0, indeterminate: false },
-          }
-        );
-      } catch (err) {
-        updateScanEntry(id, {
-          error:
-            err instanceof Error
-              ? `Arka plan servisi başlatılamadı: ${err.message}`
-              : 'Arka plan servisi başlatılamadı.',
-          scanState: { phase: 'idle' },
-        });
-      }
-    } else {
-      const result = await runScanLoop({
-        referenceEmbedding,
-        metadata,
-        threshold,
-        shouldStop: () => isCancelRequested(id),
-        onProgress: updateProgress,
-        onMatches: mergeMatches,
-      });
-
-      updateScanEntry(id, {
-        scanState: {
-          phase: 'done',
-          processed: result.processed,
-          total,
-          cancelled: result.cancelled,
-        },
-      });
-    }
-  }
-
-  async function cancelScan() {
-    if (Platform.OS === 'android' && BackgroundService.isRunning()) {
-      await BackgroundService.stop();
-    } else {
-      setCancelRequested(id, true);
-    }
+    if (references === 'loading' || references.length === 0) return;
+    await startGalleryScan(id, references, colors.primary);
   }
 
   async function startGooglePhotosPicker() {
-    if (referenceEmbedding === 'loading' || !referenceEmbedding) return;
+    if (references === 'loading' || references.length === 0) return;
 
     try {
       updateScanEntry(id, { error: null, googlePhotosState: { phase: 'connecting' } });
@@ -233,7 +144,7 @@ export default function ScanScreen() {
 
       const found = await matchGooglePhotosItems(
         items,
-        referenceEmbedding,
+        references,
         threshold,
         accessToken,
         (processed, total) => {
@@ -270,7 +181,7 @@ export default function ScanScreen() {
   const scanning = scanState.phase === 'scanning';
   const googlePhotosBusy = googlePhotosState.phase !== 'idle' && googlePhotosState.phase !== 'done';
 
-  if (referenceEmbedding === 'loading') {
+  if (references === 'loading') {
     return (
       <View style={styles.center}>
         <ActivityIndicator size="large" color={colors.primary} />
@@ -278,12 +189,12 @@ export default function ScanScreen() {
     );
   }
 
-  if (!referenceEmbedding) {
+  if (references.length === 0) {
     return (
       <View style={styles.center}>
         <Text style={styles.errorText}>
-          Bu arkadaş için kayıtlı bir yüz profili yok. Önce net bir fotoğraf ekleyerek profili
-          güncelle.
+          Bu arkadaş için kayıtlı bir yüz fotoğrafı yok. Önce arkadaş ekranından net bir
+          fotoğraf ekle.
         </Text>
       </View>
     );
@@ -294,7 +205,7 @@ export default function ScanScreen() {
       {!scanning ? (
         <Button label="Galeriyi tara" icon="images-outline" onPress={startScan} style={styles.wide} />
       ) : (
-        <Button label="İptal" variant="danger" onPress={cancelScan} style={styles.wide} />
+        <Button label="İptal" variant="danger" onPress={() => void cancelGalleryScan(id)} style={styles.wide} />
       )}
 
       <Button
@@ -324,7 +235,7 @@ export default function ScanScreen() {
       {scanning && (
         <Text style={styles.backgroundHint}>
           {Platform.OS === 'android'
-            ? 'Taramayı başka bir uygulamaya geçerek arka planda sürdürebilirsin — bildirimden ilerlemeyi takip edebilirsin.'
+            ? 'Tarama arka planda da sürer. Bu sırada başka bir arkadaşının ekranından onun taramasını da başlatabilirsin.'
             : 'iOS kısıtları nedeniyle tarama sırasında uygulamayı önde tutman gerekiyor.'}
         </Text>
       )}
@@ -361,7 +272,7 @@ export default function ScanScreen() {
               style={styles.gridItem}
               onPress={() => setPreviewUri(item.uri)}
             >
-              <Image source={{ uri: item.thumbnailUri }} style={styles.gridImage} />
+              <MatchThumbnail item={item} style={styles.gridImage} />
               <View style={styles.gridSource}>
                 <Ionicons
                   name={item.source === 'device' ? 'phone-portrait-outline' : 'cloud-outline'}
@@ -387,12 +298,27 @@ export default function ScanScreen() {
       >
         <Pressable style={styles.previewBackdrop} onPress={() => setPreviewUri(null)}>
           {previewUri && (
-            <Image source={{ uri: previewUri }} style={styles.previewImage} resizeMode="contain" />
+            <>
+              <Image source={{ uri: previewUri }} style={styles.previewImage} resizeMode="contain" />
+              <Button
+                label="Bu o — tanımaya ekle"
+                icon="checkmark-outline"
+                onPress={() => confirmMatch(previewUri)}
+                loading={confirming}
+                disabled={scanning}
+              />
+            </>
           )}
         </Pressable>
       </Modal>
     </ScrollView>
   );
+}
+
+/** Küçük önizleme önbellekten silinmiş olabilir; o zaman asıl fotoğrafı göster. */
+function MatchThumbnail({ item, style }: { item: MatchItem; style: ImageStyle }) {
+  const [uri, setUri] = useState(item.thumbnailUri);
+  return <Image source={{ uri }} style={style} onError={() => setUri(item.uri)} />;
 }
 
 const createStyles = ({ colors, typography }: Theme) =>
@@ -495,6 +421,7 @@ const createStyles = ({ colors, typography }: Theme) =>
     },
     previewImage: {
       width: '100%',
-      height: '80%',
+      height: '75%',
+      marginBottom: spacing.lg,
     },
   });
