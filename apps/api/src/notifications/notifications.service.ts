@@ -40,7 +40,7 @@ export class NotificationsService {
 
         const message =
           daysUntil === 1
-            ? `Yarın ${friend.name}'in doğum günü! 🎂`
+            ? `Yarın ${friend.name}'in doğum günü!`
             : `1 hafta sonra ${friend.name}'in doğum günü`;
 
         await this.sendToUser(user, {
@@ -61,7 +61,7 @@ export class NotificationsService {
 
     const result = await this.sendToUser(user, {
       title: 'Test Bildirimi',
-      body: 'Bu bir test bildirimidir 🎉',
+      body: 'Bu bir test bildirimidir.',
     });
     return { sent: result.success };
   }

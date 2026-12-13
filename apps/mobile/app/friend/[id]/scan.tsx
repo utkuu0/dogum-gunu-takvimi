@@ -15,6 +15,8 @@ import * as MediaLibrary from 'expo-media-library';
 import * as WebBrowser from 'expo-web-browser';
 import BackgroundService from 'react-native-background-actions';
 import { useLocalSearchParams } from 'expo-router';
+import { Ionicons } from '@expo/vector-icons';
+import { Button } from '../../../src/components/Button';
 import { clearScanCache, getFaceProfile } from '../../../src/faceMatch/db';
 import {
   GooglePhotosAuthCancelledError,
@@ -290,26 +292,19 @@ export default function ScanScreen() {
   return (
     <ScrollView contentContainerStyle={styles.container}>
       {!scanning ? (
-        <Pressable style={styles.scanButton} onPress={startScan}>
-          <Text style={styles.scanButtonText}>📱 Galeriyi Tara</Text>
-        </Pressable>
+        <Button label="Galeriyi tara" icon="images-outline" onPress={startScan} style={styles.wide} />
       ) : (
-        <Pressable style={styles.cancelButton} onPress={cancelScan}>
-          <Text style={styles.scanButtonText}>İptal</Text>
-        </Pressable>
+        <Button label="İptal" variant="danger" onPress={cancelScan} style={styles.wide} />
       )}
 
-      <Pressable
-        style={[styles.googlePhotosButton, googlePhotosBusy && styles.scanButtonDisabled]}
+      <Button
+        label="Google Photos’tan seç"
+        variant="secondary"
+        icon="cloud-outline"
         onPress={startGooglePhotosPicker}
-        disabled={googlePhotosBusy}
-      >
-        {googlePhotosBusy ? (
-          <ActivityIndicator color={colors.primary} />
-        ) : (
-          <Text style={styles.googlePhotosButtonText}>☁️ Google Photos’tan Seç</Text>
-        )}
-      </Pressable>
+        loading={googlePhotosBusy}
+        style={styles.wide}
+      />
 
       {googlePhotosState.phase === 'connecting' && (
         <Text style={styles.progressText}>Google Photos yetkilendirmesi bekleniyor…</Text>
@@ -367,7 +362,13 @@ export default function ScanScreen() {
               onPress={() => setPreviewUri(item.uri)}
             >
               <Image source={{ uri: item.thumbnailUri }} style={styles.gridImage} />
-              <Text style={styles.gridSource}>{item.source === 'device' ? '📱' : '☁️'}</Text>
+              <View style={styles.gridSource}>
+                <Ionicons
+                  name={item.source === 'device' ? 'phone-portrait-outline' : 'cloud-outline'}
+                  size={12}
+                  color="#FFFFFF"
+                />
+              </View>
               <Text style={styles.gridScore}>{(item.similarity * 100).toFixed(0)}%</Text>
             </Pressable>
           ))}
@@ -394,14 +395,14 @@ export default function ScanScreen() {
   );
 }
 
-const createStyles = ({ colors, shadowSm }: Theme) =>
+const createStyles = ({ colors, typography }: Theme) =>
   StyleSheet.create({
     container: {
       flexGrow: 1,
       backgroundColor: colors.background,
       alignItems: 'center',
-      padding: spacing.xl,
-      gap: spacing.lg,
+      padding: spacing.lg,
+      gap: spacing.md,
     },
     center: {
       flex: 1,
@@ -410,48 +411,11 @@ const createStyles = ({ colors, shadowSm }: Theme) =>
       padding: spacing.xl,
       backgroundColor: colors.background,
     },
-    scanButton: {
-      backgroundColor: colors.primary,
-      paddingVertical: 14,
-      paddingHorizontal: spacing.xl,
-      borderRadius: radius.full,
-      minWidth: 240,
-      alignItems: 'center',
-      ...shadowSm,
-    },
-    scanButtonDisabled: {
-      opacity: 0.6,
-    },
-    cancelButton: {
-      backgroundColor: colors.danger,
-      paddingVertical: 14,
-      paddingHorizontal: spacing.xl,
-      borderRadius: radius.full,
-      minWidth: 240,
-      alignItems: 'center',
-      ...shadowSm,
-    },
-    scanButtonText: {
-      color: colors.white,
-      fontWeight: '700',
-      fontSize: 16,
-    },
-    googlePhotosButton: {
-      backgroundColor: colors.primaryLight,
-      paddingVertical: 14,
-      paddingHorizontal: spacing.xl,
-      borderRadius: radius.full,
-      minWidth: 240,
-      alignItems: 'center',
-    },
-    googlePhotosButtonText: {
-      color: colors.primary,
-      fontWeight: '700',
-      fontSize: 16,
+    wide: {
+      alignSelf: 'stretch',
     },
     backgroundHint: {
-      fontSize: 12,
-      color: colors.textMuted,
+      ...typography.caption,
       textAlign: 'center',
       paddingHorizontal: spacing.md,
     },
@@ -461,24 +425,22 @@ const createStyles = ({ colors, shadowSm }: Theme) =>
       gap: spacing.sm,
     },
     progressText: {
-      fontSize: 13,
-      color: colors.textSecondary,
+      ...typography.caption,
       textAlign: 'center',
       paddingHorizontal: spacing.md,
     },
     resultSummary: {
-      fontSize: 13,
-      color: colors.textSecondary,
-      fontWeight: '600',
+      ...typography.small,
+      alignSelf: 'flex-start',
     },
     errorBox: {
-      backgroundColor: colors.dangerLight,
-      borderRadius: radius.md,
+      backgroundColor: colors.dangerSoft,
+      borderRadius: radius.sm,
       padding: spacing.md,
-      width: '100%',
+      alignSelf: 'stretch',
     },
     errorText: {
-      color: colors.dangerDark,
+      color: colors.danger,
     },
     grid: {
       width: '100%',
@@ -491,9 +453,7 @@ const createStyles = ({ colors, shadowSm }: Theme) =>
       aspectRatio: 1,
       borderRadius: radius.sm,
       overflow: 'hidden',
-      position: 'relative',
-      backgroundColor: colors.surface,
-      ...shadowSm,
+      backgroundColor: colors.border,
     },
     gridImage: {
       width: '100%',
@@ -503,27 +463,28 @@ const createStyles = ({ colors, shadowSm }: Theme) =>
       position: 'absolute',
       top: 4,
       left: 4,
-      fontSize: 14,
+      backgroundColor: 'rgba(0,0,0,0.55)',
+      padding: 3,
+      borderRadius: 4,
     },
     gridScore: {
       position: 'absolute',
       bottom: 4,
       right: 4,
-      backgroundColor: 'rgba(0,0,0,0.6)',
-      color: colors.white,
+      backgroundColor: 'rgba(0,0,0,0.55)',
+      color: '#FFFFFF',
       fontSize: 11,
-      fontWeight: '700',
+      fontWeight: '600',
       paddingHorizontal: 6,
       paddingVertical: 2,
-      borderRadius: 6,
+      borderRadius: 4,
       overflow: 'hidden',
     },
     clearCacheButton: {
       paddingVertical: spacing.sm,
     },
     clearCacheText: {
-      fontSize: 12,
-      color: colors.textMuted,
+      ...typography.caption,
       textDecorationLine: 'underline',
     },
     previewBackdrop: {

@@ -16,12 +16,18 @@ import * as ImagePicker from 'expo-image-picker';
 import DateTimePicker, { type DateTimePickerEvent } from '@react-native-community/datetimepicker';
 import { format } from 'date-fns';
 import { tr } from 'date-fns/locale';
-import type { Birthday, Friend, UpdateFriendInput } from '@dogum-gunu/shared';
+import {
+  parseDateOnly,
+  toDateOnly,
+  type Birthday,
+  type Friend,
+  type UpdateFriendInput,
+} from '@dogum-gunu/shared';
 import { apiClient } from '../../../src/api/client';
 import { Avatar } from '../../../src/components/Avatar';
+import { Button } from '../../../src/components/Button';
 import { deleteFaceProfile, getFaceProfile, saveFaceProfile } from '../../../src/faceMatch/db';
 import { tryGetFaceEmbedding } from '../../../src/faceMatch/faceMatch';
-import { GradientView } from '../../../src/theme/GradientView';
 import { radius, spacing, type Theme } from '../../../src/theme/theme';
 import { useTheme } from '../../../src/theme/ThemeContext';
 
@@ -168,15 +174,10 @@ export default function FriendDetailScreen() {
   return (
     <View style={styles.container}>
       <View style={styles.header}>
-        <GradientView
-          colors={[colors.accent, colors.primary, colors.secondary]}
-          style={styles.avatarRing}
-        >
-          <Avatar name={data.name} photoUrl={data.photoUrl} size={84} />
-        </GradientView>
+        <Avatar name={data.name} photoUrl={data.photoUrl} size={96} />
         <Text style={styles.name}>{data.name}</Text>
         <Text style={styles.meta}>
-          {format(new Date(data.birthDate), 'd MMMM yyyy', { locale: tr })}
+          {format(parseDateOnly(data.birthDate), 'd MMMM yyyy', { locale: tr })}
         </Text>
       </View>
 
@@ -188,25 +189,27 @@ export default function FriendDetailScreen() {
       )}
 
       {hasFaceProfile && (
-        <Pressable
-          style={styles.scanButton}
+        <Button
+          label="Galeride bul"
+          icon="images-outline"
           onPress={() => router.push({ pathname: '/friend/[id]/scan', params: { id } })}
-        >
-          <Text style={styles.scanButtonText}>📷 Galeride bul</Text>
-        </Pressable>
+        />
       )}
 
       <View style={styles.actions}>
-        <Pressable style={styles.editButton} onPress={() => setIsEditing(true)}>
-          <Text style={styles.editButtonText}>Düzenle</Text>
-        </Pressable>
-        <Pressable
-          style={styles.deleteButton}
+        <Button
+          label="Düzenle"
+          variant="secondary"
+          onPress={() => setIsEditing(true)}
+          style={styles.action}
+        />
+        <Button
+          label="Sil"
+          variant="danger"
           onPress={confirmDelete}
           disabled={deleteMutation.isPending}
-        >
-          <Text style={styles.deleteButtonText}>Sil</Text>
-        </Pressable>
+          style={styles.action}
+        />
       </View>
     </View>
   );
@@ -221,10 +224,9 @@ interface EditFriendFormProps {
 
 function EditFriendForm({ friend, isSaving, onCancel, onSave }: EditFriendFormProps) {
   const theme = useTheme();
-  const { colors } = theme;
   const styles = useMemo(() => createStyles(theme), [theme]);
   const [name, setName] = useState(friend.name);
-  const [birthDate, setBirthDate] = useState(new Date(friend.birthDate));
+  const [birthDate, setBirthDate] = useState(parseDateOnly(friend.birthDate));
   const [notes, setNotes] = useState(friend.notes ?? '');
   const [photoUrl, setPhotoUrl] = useState(friend.photoUrl);
   const [photoChanged, setPhotoChanged] = useState(false);
@@ -269,7 +271,7 @@ function EditFriendForm({ friend, isSaving, onCancel, onSave }: EditFriendFormPr
     onSave(
       {
         name: name.trim(),
-        birthDate: birthDate.toISOString().slice(0, 10),
+        birthDate: toDateOnly(birthDate),
         notes: notes.trim() || null,
         photoUrl,
       },
@@ -284,7 +286,7 @@ function EditFriendForm({ friend, isSaving, onCancel, onSave }: EditFriendFormPr
         <Text style={styles.photoLabel}>Fotoğrafı değiştir</Text>
       </Pressable>
 
-      <View style={styles.card}>
+      <View>
         <Text style={styles.label}>İsim</Text>
         <TextInput style={styles.input} value={name} onChangeText={setName} />
 
@@ -318,24 +320,20 @@ function EditFriendForm({ friend, isSaving, onCancel, onSave }: EditFriendFormPr
       </View>
 
       <View style={styles.actions}>
-        <Pressable style={styles.editButton} onPress={onCancel} disabled={isSaving}>
-          <Text style={styles.editButtonText}>Vazgeç</Text>
-        </Pressable>
-        <Pressable style={styles.saveButtonShadowWrap} onPress={handleSave} disabled={isSaving}>
-          <View style={styles.saveButton}>
-            {isSaving ? (
-              <ActivityIndicator color={colors.white} />
-            ) : (
-              <Text style={styles.saveButtonText}>Kaydet</Text>
-            )}
-          </View>
-        </Pressable>
+        <Button
+          label="Vazgeç"
+          variant="secondary"
+          onPress={onCancel}
+          disabled={isSaving}
+          style={styles.action}
+        />
+        <Button label="Kaydet" onPress={handleSave} loading={isSaving} style={styles.action} />
       </View>
     </ScrollView>
   );
 }
 
-const createStyles = ({ colors, typography, shadowSm }: Theme) =>
+const createStyles = ({ colors, typography }: Theme) =>
   StyleSheet.create({
     screen: {
       backgroundColor: colors.background,
@@ -355,125 +353,68 @@ const createStyles = ({ colors, typography, shadowSm }: Theme) =>
     header: {
       alignItems: 'center',
       gap: spacing.xs,
-      marginBottom: spacing.lg,
-      marginTop: spacing.sm,
-    },
-    avatarRing: {
-      padding: 4,
-      borderRadius: radius.full,
-      marginBottom: spacing.xs,
+      marginVertical: spacing.lg,
     },
     name: {
       ...typography.title,
-      fontSize: 22,
+      marginTop: spacing.sm,
     },
     meta: {
       ...typography.caption,
     },
     notesBox: {
       backgroundColor: colors.surface,
-      borderRadius: radius.lg,
+      borderRadius: radius.md,
+      borderWidth: 1,
+      borderColor: colors.border,
       padding: spacing.lg,
-      marginBottom: spacing.lg,
-      ...shadowSm,
+      marginBottom: spacing.sm,
     },
     notesLabel: {
       ...typography.small,
-      textTransform: 'uppercase',
-      letterSpacing: 0.5,
-      marginBottom: 4,
+      marginBottom: spacing.xs,
     },
     notes: {
-      color: colors.textPrimary,
-      lineHeight: 20,
-    },
-    scanButton: {
-      backgroundColor: colors.secondaryLight,
-      borderRadius: radius.full,
-      paddingVertical: 15,
-      alignItems: 'center',
-      marginBottom: spacing.sm,
-    },
-    scanButtonText: {
-      color: colors.secondaryDark,
-      fontWeight: '800',
+      ...typography.body,
+      lineHeight: 21,
     },
     actions: {
       flexDirection: 'row',
       gap: spacing.md,
-      marginTop: spacing.lg,
+      marginTop: spacing.sm,
     },
-    editButton: {
+    action: {
       flex: 1,
-      paddingVertical: 15,
-      borderRadius: radius.full,
-      alignItems: 'center',
-      backgroundColor: colors.background,
-      borderWidth: 2,
-      borderColor: colors.border,
-    },
-    editButtonText: {
-      fontWeight: '800',
-      color: colors.textPrimary,
-    },
-    deleteButton: {
-      flex: 1,
-      paddingVertical: 15,
-      borderRadius: radius.full,
-      alignItems: 'center',
-      backgroundColor: colors.dangerLight,
-    },
-    deleteButtonText: {
-      fontWeight: '800',
-      color: colors.dangerDark,
-    },
-    saveButtonShadowWrap: {
-      flex: 1,
-      borderRadius: radius.full,
-      ...shadowSm,
-    },
-    saveButton: {
-      backgroundColor: colors.primary,
-      paddingVertical: 15,
-      borderRadius: radius.full,
-      alignItems: 'center',
-    },
-    saveButtonText: {
-      fontWeight: '800',
-      color: colors.white,
     },
     photoPicker: {
       alignItems: 'center',
       gap: spacing.sm,
-      marginBottom: spacing.lg,
+      marginBottom: spacing.sm,
     },
     photoLabel: {
       ...typography.caption,
-    },
-    card: {
-      backgroundColor: colors.surface,
-      borderRadius: radius.lg,
-      padding: spacing.lg,
+      color: colors.primary,
+      fontWeight: '600',
     },
     label: {
-      ...typography.caption,
+      ...typography.small,
       marginTop: spacing.md,
-      marginBottom: 4,
+      marginBottom: spacing.xs,
     },
     input: {
-      borderWidth: 2,
+      borderWidth: 1,
       borderColor: colors.border,
-      backgroundColor: colors.background,
+      backgroundColor: colors.surface,
       borderRadius: radius.sm,
       paddingHorizontal: spacing.md,
       paddingVertical: 12,
       justifyContent: 'center',
-      minHeight: 46,
+      minHeight: 48,
       fontSize: 15,
       color: colors.textPrimary,
     },
     notesInput: {
-      minHeight: 80,
+      minHeight: 96,
       textAlignVertical: 'top',
     },
     dateText: {
@@ -487,9 +428,9 @@ const createStyles = ({ colors, typography, shadowSm }: Theme) =>
     },
     doneButtonText: {
       color: colors.primary,
-      fontWeight: '800',
+      fontWeight: '600',
     },
     errorText: {
-      color: colors.dangerDark,
+      color: colors.danger,
     },
   });

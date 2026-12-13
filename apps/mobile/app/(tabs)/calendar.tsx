@@ -1,14 +1,14 @@
 import { useMemo, useState } from 'react';
 import { ActivityIndicator, FlatList, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useQuery } from '@tanstack/react-query';
+import { Ionicons } from '@expo/vector-icons';
 import { router } from 'expo-router';
 import { Calendar, type DateData } from 'react-native-calendars';
 import { format } from 'date-fns';
 import { tr } from 'date-fns/locale';
-import type { Birthday } from '@dogum-gunu/shared';
+import { parseDateOnly, type Birthday } from '@dogum-gunu/shared';
 import { apiClient } from '../../src/api/client';
 import { Avatar } from '../../src/components/Avatar';
-import { GradientView } from '../../src/theme/GradientView';
 import { radius, spacing, type Theme } from '../../src/theme/theme';
 import { useTheme } from '../../src/theme/ThemeContext';
 import '../../src/utils/calendarLocale';
@@ -47,14 +47,14 @@ export default function CalendarScreen() {
 
     const marks: Record<string, { marked: true; dotColor: string }> = {};
     for (const friend of data) {
-      const birth = new Date(friend.birthDate);
+      const birth = parseDateOnly(friend.birthDate);
       if (birth.getMonth() + 1 !== visibleMonth.month) continue;
 
       const key = toDateKey(visibleMonth.year, visibleMonth.month, birth.getDate());
-      marks[key] = { marked: true, dotColor: colors.accent };
+      marks[key] = { marked: true, dotColor: colors.primary };
     }
     return marks;
-  }, [data, visibleMonth, colors.accent]);
+  }, [data, visibleMonth, colors.primary]);
 
   const selectedDayFriends = useMemo(() => {
     if (!data) return [];
@@ -63,7 +63,7 @@ export default function CalendarScreen() {
     const day = Number(dayStr);
 
     return data.filter((friend) => {
-      const birth = new Date(friend.birthDate);
+      const birth = parseDateOnly(friend.birthDate);
       return birth.getMonth() + 1 === month && birth.getDate() === day;
     });
   }, [data, selectedDate]);
@@ -86,11 +86,7 @@ export default function CalendarScreen() {
 
   return (
     <View style={styles.container}>
-      <GradientView
-        colors={[colors.primaryLight, colors.surface]}
-        direction="vertical"
-        style={styles.calendarCard}
-      >
+      <View style={styles.calendarCard}>
         <Calendar
           key={theme.isDark ? 'dark' : 'light'}
           current={selectedDate}
@@ -103,30 +99,29 @@ export default function CalendarScreen() {
             [selectedDate]: {
               ...(markedDates[selectedDate] ?? {}),
               selected: true,
-              selectedColor: colors.secondary,
+              selectedColor: colors.primary,
             },
           }}
           theme={{
             calendarBackground: 'transparent',
             dayTextColor: colors.textPrimary,
-            textDisabledColor: colors.textMuted,
-            selectedDayTextColor: colors.white,
+            textDisabledColor: colors.border,
+            selectedDayTextColor: colors.onPrimary,
+            selectedDayBackgroundColor: colors.primary,
+            selectedDotColor: colors.onPrimary,
             todayTextColor: colors.primary,
-            arrowColor: colors.secondary,
-            textMonthFontWeight: '900',
-            textDayFontWeight: '700',
-            textDayHeaderFontWeight: '800',
-            selectedDayBackgroundColor: colors.secondary,
-            dotColor: colors.accent,
+            arrowColor: colors.textPrimary,
+            textMonthFontWeight: '600',
+            dotColor: colors.primary,
             monthTextColor: colors.textPrimary,
             textSectionTitleColor: colors.textMuted,
           }}
         />
-      </GradientView>
+      </View>
 
       <View style={styles.panel}>
         <Text style={styles.panelTitle}>
-          {format(new Date(selectedDate), 'd MMMM', { locale: tr })}
+          {format(parseDateOnly(selectedDate), 'd MMMM', { locale: tr })}
         </Text>
 
         <FlatList
@@ -134,10 +129,7 @@ export default function CalendarScreen() {
           keyExtractor={(item) => item.friendId}
           contentContainerStyle={styles.panelList}
           ListEmptyComponent={
-            <View style={styles.panelEmpty}>
-              <Text style={styles.panelEmptyEmoji}>🎈</Text>
-              <Text style={styles.emptyText}>Bu gün doğum günü olan yok.</Text>
-            </View>
+            <Text style={styles.emptyText}>Bu gün doğum günü olan yok.</Text>
           }
           renderItem={({ item }) => (
             <Pressable
@@ -148,7 +140,7 @@ export default function CalendarScreen() {
             >
               <Avatar name={item.name} photoUrl={item.photoUrl} size={38} />
               <Text style={styles.friendName}>{item.name}</Text>
-              <Text style={styles.friendChevron}>›</Text>
+              <Ionicons name="chevron-forward" size={18} color={colors.textMuted} />
             </Pressable>
           )}
         />
@@ -157,7 +149,7 @@ export default function CalendarScreen() {
   );
 }
 
-const createStyles = ({ colors, typography, shadowSm }: Theme) =>
+const createStyles = ({ colors, typography }: Theme) =>
   StyleSheet.create({
     container: {
       flex: 1,
@@ -169,58 +161,41 @@ const createStyles = ({ colors, typography, shadowSm }: Theme) =>
       justifyContent: 'center',
     },
     errorText: {
-      color: colors.dangerDark,
+      color: colors.danger,
     },
     calendarCard: {
-      margin: spacing.lg,
-      marginBottom: 0,
-      borderRadius: radius.lg,
-      paddingVertical: spacing.sm,
-      overflow: 'hidden',
-      ...shadowSm,
+      backgroundColor: colors.surface,
+      paddingBottom: spacing.sm,
+      borderBottomWidth: StyleSheet.hairlineWidth,
+      borderColor: colors.border,
     },
     panel: {
       flex: 1,
       padding: spacing.lg,
-      paddingBottom: 110,
     },
     panelTitle: {
-      ...typography.heading,
+      ...typography.small,
       marginBottom: spacing.sm,
     },
     panelList: {
-      gap: spacing.xs,
+      gap: spacing.sm,
       flexGrow: 1,
     },
-    panelEmpty: {
-      alignItems: 'center',
-      paddingTop: spacing.xl,
-      gap: spacing.xs,
-    },
-    panelEmptyEmoji: {
-      fontSize: 30,
-      marginBottom: spacing.xs,
-    },
     emptyText: {
-      color: colors.textMuted,
+      ...typography.caption,
     },
     friendRow: {
       flexDirection: 'row',
       alignItems: 'center',
       gap: spacing.md,
-      paddingVertical: spacing.sm,
-      paddingHorizontal: spacing.sm,
+      padding: spacing.md,
       backgroundColor: colors.surface,
       borderRadius: radius.md,
+      borderWidth: 1,
+      borderColor: colors.border,
     },
     friendName: {
+      ...typography.subheading,
       flex: 1,
-      fontSize: 15,
-      fontWeight: '700',
-      color: colors.textPrimary,
-    },
-    friendChevron: {
-      color: colors.textMuted,
-      fontSize: 20,
     },
   });

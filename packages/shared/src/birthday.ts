@@ -50,3 +50,23 @@ export function getNextBirthdayInfo(
     turningAge,
   };
 }
+
+/**
+ * Seçilen günü cihazın yerel takvimine göre "yyyy-MM-dd" yapar. toISOString() UTC'ye
+ * çevirdiği için UTC'nin doğusunda (örn. Türkiye) tarihi bir gün geri kaydırır.
+ */
+export function toDateOnly(date: Date): string {
+  const month = String(date.getMonth() + 1).padStart(2, '0');
+  const day = String(date.getDate()).padStart(2, '0');
+  return `${date.getFullYear()}-${month}-${day}`;
+}
+
+/**
+ * "yyyy-MM-dd" (ya da API'nin döndürdüğü UTC gece yarısı ISO metni) değerini, aynı takvim
+ * gününün yerel gece yarısı olan Date'e çevirir. new Date(value) UTC'nin batısında
+ * bir önceki günü gösterir.
+ */
+export function parseDateOnly(value: string): Date {
+  const [year, month, day] = value.slice(0, 10).split('-').map(Number);
+  return new Date(year, month - 1, day);
+}

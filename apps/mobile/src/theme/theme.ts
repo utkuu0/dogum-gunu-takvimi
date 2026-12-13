@@ -1,51 +1,31 @@
-import { Platform } from 'react-native';
-
-const sharedColors = {
-  primary: '#EC4899',
-  primaryDark: '#DB2777',
-  secondary: '#8B5CF6',
-  secondaryDark: '#7C3AED',
-  accent: '#F97316',
-  yellow: '#FBBF24',
-  danger: '#EF4444',
-  success: '#10B981',
-  white: '#FFFFFF',
-};
-
 export const lightColors = {
-  ...sharedColors,
-  primaryLight: '#FCE7F3',
-  secondaryLight: '#EDE9FE',
-  accentLight: '#FFEDD5',
-  accentDark: '#9A3412',
-  yellowLight: '#FEF3C7',
-  dangerLight: '#FEE2E2',
-  dangerDark: '#B91C1C',
-  background: '#FFF7FB',
+  background: '#F6F6F4',
   surface: '#FFFFFF',
-  border: '#FBCFE8',
-  textPrimary: '#1F1035',
-  textSecondary: '#6F6390',
-  textMuted: '#A99CC4',
+  border: '#E4E4E0',
+  textPrimary: '#161614',
+  textSecondary: '#5F5F59',
+  textMuted: '#8E8E87',
+  primary: '#1F5C4A',
+  primarySoft: '#E5EEEB',
+  onPrimary: '#FFFFFF',
+  danger: '#B3372F',
+  dangerSoft: '#F7E9E7',
 };
 
 export type ThemeColors = typeof lightColors;
 
 export const darkColors: ThemeColors = {
-  ...sharedColors,
-  primaryLight: '#4A1634',
-  secondaryLight: '#2D2252',
-  accentLight: '#4A2810',
-  accentDark: '#FDBA74',
-  yellowLight: '#453A12',
-  dangerLight: '#4A1A1E',
-  dangerDark: '#FCA5A5',
-  background: '#0F0A1A',
-  surface: '#1C1430',
-  border: '#3B2D5C',
-  textPrimary: '#F6F0FF',
-  textSecondary: '#B9ADD3',
-  textMuted: '#7F7299',
+  background: '#111110',
+  surface: '#1A1A18',
+  border: '#2E2E2B',
+  textPrimary: '#EDEDE9',
+  textSecondary: '#ABABA4',
+  textMuted: '#7A7A73',
+  primary: '#6FBFA5',
+  primarySoft: '#1E2F29',
+  onPrimary: '#0C1F18',
+  danger: '#E5847C',
+  dangerSoft: '#331D1B',
 };
 
 export const spacing = {
@@ -58,58 +38,25 @@ export const spacing = {
 } as const;
 
 export const radius = {
-  sm: 10,
-  md: 16,
-  lg: 22,
-  xl: 28,
+  sm: 8,
+  md: 12,
   full: 999,
 } as const;
 
 function makeTypography(colors: ThemeColors) {
   return {
-    title: { fontSize: 28, fontWeight: '900' as const, color: colors.textPrimary },
-    heading: { fontSize: 19, fontWeight: '800' as const, color: colors.textPrimary },
-    subheading: { fontSize: 15, fontWeight: '800' as const, color: colors.textPrimary },
-    body: { fontSize: 15, fontWeight: '500' as const, color: colors.textPrimary },
-    caption: { fontSize: 13, fontWeight: '600' as const, color: colors.textSecondary },
-    small: { fontSize: 12, fontWeight: '700' as const, color: colors.textMuted },
+    title: { fontSize: 26, fontWeight: '700' as const, color: colors.textPrimary },
+    heading: { fontSize: 18, fontWeight: '600' as const, color: colors.textPrimary },
+    subheading: { fontSize: 16, fontWeight: '600' as const, color: colors.textPrimary },
+    body: { fontSize: 15, color: colors.textPrimary },
+    caption: { fontSize: 13, color: colors.textSecondary },
+    small: { fontSize: 13, fontWeight: '600' as const, color: colors.textMuted },
   };
-}
-
-function makeShadows(isDark: boolean) {
-  const shadow = Platform.select({
-    ios: {
-      shadowColor: isDark ? '#000000' : '#DB2777',
-      shadowOpacity: isDark ? 0.5 : 0.22,
-      shadowRadius: 18,
-      shadowOffset: { width: 0, height: 10 },
-    },
-    android: { elevation: isDark ? 4 : 6 },
-    default: {},
-  });
-
-  const shadowSm = Platform.select({
-    ios: {
-      shadowColor: isDark ? '#000000' : '#7C3AED',
-      shadowOpacity: isDark ? 0.4 : 0.12,
-      shadowRadius: 10,
-      shadowOffset: { width: 0, height: 4 },
-    },
-    android: { elevation: isDark ? 2 : 2.5 },
-    default: {},
-  });
-
-  return { shadow: shadow ?? {}, shadowSm: shadowSm ?? {} };
 }
 
 export function createTheme(isDark: boolean) {
   const colors = isDark ? darkColors : lightColors;
-  return {
-    isDark,
-    colors,
-    typography: makeTypography(colors),
-    ...makeShadows(isDark),
-  };
+  return { isDark, colors, typography: makeTypography(colors) };
 }
 
 export type Theme = ReturnType<typeof createTheme>;

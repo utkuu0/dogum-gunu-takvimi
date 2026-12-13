@@ -16,6 +16,7 @@
   },
   "dependencies": {
     "@dogum-gunu/shared": "workspace:*",
+    "@expo/vector-icons": "^15.1.1",
     "@react-native-community/datetimepicker": "9.1.0",
     "@react-native-firebase/app": "^25.1.0",
     "@react-native-firebase/messaging": "^25.1.0",
@@ -32,6 +33,7 @@
     "expo-crypto": "~57.0.1",
     "expo-dev-client": "~57.0.9",
     "expo-file-system": "~57.0.1",
+    "expo-font": "~57.0.4",
     "expo-image-manipulator": "~57.0.6",
     "expo-image-picker": "~57.0.6",
     "expo-linking": "~57.0.4",

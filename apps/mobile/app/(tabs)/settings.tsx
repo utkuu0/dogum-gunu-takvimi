@@ -1,7 +1,6 @@
 import { useEffect, useState, useMemo } from 'react';
 import {
   Alert,
-  Pressable,
   ScrollView,
   StyleSheet,
   Switch,
@@ -11,6 +10,7 @@ import {
 } from 'react-native';
 import { useAuth } from '../../src/auth/AuthContext';
 import { Avatar } from '../../src/components/Avatar';
+import { Button } from '../../src/components/Button';
 import { getMatchThreshold, setMatchThreshold } from '../../src/faceMatch/settings';
 import { areNotificationsEnabled } from '../../src/notifications/notificationPreference';
 import {
@@ -18,7 +18,6 @@ import {
   requestNotificationPermission,
   unregisterFcmToken,
 } from '../../src/notifications/pushNotifications';
-import { GradientView } from '../../src/theme/GradientView';
 import { radius, spacing, type Theme } from '../../src/theme/theme';
 import { useTheme } from '../../src/theme/ThemeContext';
 
@@ -73,9 +72,7 @@ export default function SettingsScreen() {
     <ScrollView style={styles.container} contentContainerStyle={styles.content}>
       {user && (
         <View style={styles.profileCard}>
-          <GradientView colors={[colors.accent, colors.primary]} style={styles.profileRingWrap}>
-            <Avatar name={user.name} size={60} />
-          </GradientView>
+          <Avatar name={user.name} size={52} />
           <View style={styles.profileText}>
             <Text style={styles.name}>{user.name}</Text>
             <Text style={styles.email}>{user.email}</Text>
@@ -94,7 +91,7 @@ export default function SettingsScreen() {
             value={theme.isDark}
             onValueChange={(value) => theme.setMode(value ? 'dark' : 'light')}
             trackColor={{ true: colors.primary, false: colors.border }}
-            thumbColor={colors.white}
+            thumbColor="#FFFFFF"
           />
         </View>
       </View>
@@ -113,7 +110,7 @@ export default function SettingsScreen() {
             onValueChange={handleNotificationsToggle}
             disabled={togglingNotifications}
             trackColor={{ true: colors.primary, false: colors.border }}
-            thumbColor={colors.white}
+            thumbColor="#FFFFFF"
           />
         </View>
       </View>
@@ -133,14 +130,12 @@ export default function SettingsScreen() {
         />
       </View>
 
-      <Pressable style={styles.signOutButton} onPress={() => signOut()}>
-        <Text style={styles.signOutText}>Çıkış Yap</Text>
-      </Pressable>
+      <Button label="Çıkış yap" variant="danger" onPress={() => signOut()} />
     </ScrollView>
   );
 }
 
-const createStyles = ({ colors, typography, shadowSm }: Theme) =>
+const createStyles = ({ colors, typography }: Theme) =>
   StyleSheet.create({
     container: {
       flex: 1,
@@ -148,21 +143,13 @@ const createStyles = ({ colors, typography, shadowSm }: Theme) =>
     },
     content: {
       padding: spacing.lg,
-      paddingBottom: 130,
+      paddingBottom: spacing.xxl,
     },
     profileCard: {
       flexDirection: 'row',
       alignItems: 'center',
       gap: spacing.md,
-      backgroundColor: colors.surface,
-      borderRadius: radius.lg,
-      padding: spacing.lg,
       marginBottom: spacing.xl,
-      ...shadowSm,
-    },
-    profileRingWrap: {
-      padding: 4,
-      borderRadius: radius.full,
     },
     profileText: {
       flex: 1,
@@ -176,17 +163,15 @@ const createStyles = ({ colors, typography, shadowSm }: Theme) =>
     },
     groupLabel: {
       ...typography.small,
-      textTransform: 'uppercase',
-      letterSpacing: 0.5,
-      marginBottom: spacing.xs,
-      marginLeft: spacing.xs,
+      marginBottom: spacing.sm,
     },
     card: {
       backgroundColor: colors.surface,
-      borderRadius: radius.lg,
+      borderRadius: radius.md,
+      borderWidth: 1,
+      borderColor: colors.border,
       padding: spacing.lg,
       marginBottom: spacing.xl,
-      ...shadowSm,
     },
     row: {
       flexDirection: 'row',
@@ -202,29 +187,18 @@ const createStyles = ({ colors, typography, shadowSm }: Theme) =>
     },
     sectionHint: {
       ...typography.caption,
-      marginBottom: spacing.sm,
       lineHeight: 18,
     },
     input: {
-      borderWidth: 2,
+      borderWidth: 1,
       borderColor: colors.border,
       backgroundColor: colors.background,
       borderRadius: radius.sm,
       paddingHorizontal: spacing.md,
       paddingVertical: 10,
+      marginTop: spacing.md,
       width: 100,
       fontSize: 15,
-      fontWeight: '700',
       color: colors.textPrimary,
-    },
-    signOutButton: {
-      backgroundColor: colors.dangerLight,
-      paddingVertical: 15,
-      borderRadius: radius.full,
-      alignItems: 'center',
-    },
-    signOutText: {
-      color: colors.dangerDark,
-      fontWeight: '800',
     },
   });

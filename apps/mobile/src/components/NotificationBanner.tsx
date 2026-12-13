@@ -1,6 +1,7 @@
 import { useEffect, useMemo } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { Ionicons } from '@expo/vector-icons';
 import { radius, spacing, type Theme } from '../theme/theme';
 import { useTheme } from '../theme/ThemeContext';
 
@@ -22,9 +23,7 @@ export function NotificationBanner({ title, body, onPress, onDismiss }: Notifica
   return (
     <SafeAreaView style={styles.container} pointerEvents="box-none">
       <Pressable style={styles.banner} onPress={onPress}>
-        <View style={styles.iconCircle}>
-          <Text style={styles.icon}>🎂</Text>
-        </View>
+        <Ionicons name="notifications-outline" size={20} color={theme.colors.primary} />
         <View style={styles.textGroup}>
           <Text style={styles.title}>{title}</Text>
           {body ? <Text style={styles.body}>{body}</Text> : null}
@@ -34,7 +33,7 @@ export function NotificationBanner({ title, body, onPress, onDismiss }: Notifica
   );
 }
 
-const createStyles = ({ colors, shadow }: Theme) =>
+const createStyles = ({ colors, typography }: Theme) =>
   StyleSheet.create({
     container: {
       position: 'absolute',
@@ -46,37 +45,25 @@ const createStyles = ({ colors, shadow }: Theme) =>
     banner: {
       flexDirection: 'row',
       alignItems: 'center',
-      gap: spacing.sm,
+      gap: spacing.md,
       marginHorizontal: spacing.md,
       marginTop: spacing.sm,
-      backgroundColor: colors.secondaryDark,
-      borderRadius: radius.lg,
-      padding: spacing.md,
-      borderWidth: 2,
-      borderColor: colors.accent,
-      ...shadow,
-    },
-    iconCircle: {
-      width: 38,
-      height: 38,
-      borderRadius: radius.full,
-      backgroundColor: 'rgba(255,255,255,0.2)',
-      alignItems: 'center',
-      justifyContent: 'center',
-    },
-    icon: {
-      fontSize: 18,
+      backgroundColor: colors.surface,
+      borderRadius: radius.md,
+      borderWidth: 1,
+      borderColor: colors.border,
+      padding: spacing.lg,
+      elevation: 3,
     },
     textGroup: {
       flex: 1,
     },
     title: {
-      color: colors.white,
-      fontWeight: '800',
+      ...typography.body,
+      fontWeight: '600',
     },
     body: {
-      color: '#EDE9FE',
+      ...typography.caption,
       marginTop: 2,
-      fontSize: 13,
     },
   });

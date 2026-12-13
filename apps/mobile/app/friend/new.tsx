@@ -1,6 +1,5 @@
 import { useState, useMemo } from 'react';
 import {
-  ActivityIndicator,
   Alert,
   Image,
   Platform,
@@ -14,16 +13,19 @@ import {
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { router } from 'expo-router';
 import * as ImagePicker from 'expo-image-picker';
+import { Ionicons } from '@expo/vector-icons';
 import DateTimePicker, { type DateTimePickerEvent } from '@react-native-community/datetimepicker';
 import { format } from 'date-fns';
 import { tr } from 'date-fns/locale';
 import {
   getNextBirthdayInfo,
+  toDateOnly,
   type Birthday,
   type CreateFriendInput,
   type Friend,
 } from '@dogum-gunu/shared';
 import { apiClient } from '../../src/api/client';
+import { Button } from '../../src/components/Button';
 import { saveFaceProfile } from '../../src/faceMatch/db';
 import { tryGetFaceEmbedding } from '../../src/faceMatch/faceMatch';
 import {
@@ -87,11 +89,59 @@ export default function NewFriendScreen() {
         err instanceof Error ? err.message : 'Bilinmeyen bir hata oluştu.'
       );
     },
+    // Bu iş mutate() yerine burada: ekran router.back() ile kapandıktan sonra
+    // TanStack Query mutate()'e verilen callback'leri çalıştırmaz. Bilerek await
+    // edilmiyor, aksi halde liste yenilemesi (onSettled) bunu beklerdi.
+    onSuccess: (response, input) => {
+      void handleCreated(response.data.id, input.photoUrl);
+    },
     onSettled: () => {
       queryClient.invalidateQueries({ queryKey: ['friends'] });
       queryClient.invalidateQueries({ queryKey: ['friends', 'upcoming'] });
     },
   });
+
+  async function handleCreated(friendId: string, photo: string | null | undefined) {
+    try {
+      const embedding = photo ? await tryGetFaceEmbedding(photo) : null;
+      if (embedding) {
+        await saveFaceProfile(friendId, embedding);
+        // Detay ekranı profil yazılmadan açıldıysa "Galeride bul" butonu görünsün.
+        queryClient.invalidateQueries({ queryKey: ['faceProfile', friendId] });
+      } else if (photo) {
+        Alert.alert(
+          'Yüz bulunamadı',
+          'Bu fotoğrafta yüz tespit edilemedi, o yüzden "Galeride bul" kullanılamaz. Arkadaşı düzenleyip net bir yüz fotoğrafı ekleyebilirsin.'
+        );
+      }
+    } catch (err) {
+      Alert.alert(
+        'Yüz profili oluşturulamadı',
+        err instanceof Error ? err.message : 'Bilinmeyen bir hata oluştu.'
+      );
+    }
+
+    const alreadyPrompted = await hasShownNotificationPrompt();
+    if (!alreadyPrompted) {
+      await markNotificationPromptShown();
+      Alert.alert(
+        'Doğum günlerini hatırlatalım mı?',
+        'İzin verirsen arkadaşlarının doğum gününden bir gün ve bir hafta önce bildirim göndeririz.',
+        [
+          { text: 'Hayır', style: 'cancel' },
+          {
+            text: 'Evet',
+            onPress: async () => {
+              const granted = await requestNotificationPermission();
+              if (granted) {
+                await registerFcmToken();
+              }
+            },
+          },
+        ]
+      );
+    }
+  }
 
   function handlePickPhoto() {
     (async () => {
@@ -129,60 +179,13 @@ export default function NewFriendScreen() {
       return;
     }
 
-    // Embedding çıkarımı fotoğraf seçildiği anda arka planda başlar; kaydetme
-    // ekrana dönmeyi beklemez, sunucudan gerçek friendId gelince (onSuccess) yazılır.
-    const embeddingPromise = photoUrl ? tryGetFaceEmbedding(photoUrl) : Promise.resolve(null);
-
     router.back();
-    mutate(
-      {
-        name: name.trim(),
-        birthDate: birthDate.toISOString().slice(0, 10),
-        notes: notes.trim() || null,
-        photoUrl,
-      },
-      {
-        onSuccess: async (response) => {
-          try {
-            const embedding = await embeddingPromise;
-            if (embedding) {
-              await saveFaceProfile(response.data.id, embedding);
-            } else if (photoUrl) {
-              Alert.alert(
-                'Yüz bulunamadı',
-                'Bu fotoğrafta yüz tespit edilemedi, o yüzden "Galeride bul" kullanılamaz. Arkadaşı düzenleyip net bir yüz fotoğrafı ekleyebilirsin.'
-              );
-            }
-          } catch (err) {
-            Alert.alert(
-              'Yüz profili oluşturulamadı',
-              err instanceof Error ? err.message : 'Bilinmeyen bir hata oluştu.'
-            );
-          }
-
-          const alreadyPrompted = await hasShownNotificationPrompt();
-          if (!alreadyPrompted) {
-            await markNotificationPromptShown();
-            Alert.alert(
-              'Doğum günlerini hatırlatalım mı?',
-              'İzin verirsen arkadaşlarının doğum gününden bir gün ve bir hafta önce bildirim göndeririz.',
-              [
-                { text: 'Hayır', style: 'cancel' },
-                {
-                  text: 'Evet',
-                  onPress: async () => {
-                    const granted = await requestNotificationPermission();
-                    if (granted) {
-                      await registerFcmToken();
-                    }
-                  },
-                },
-              ]
-            );
-          }
-        },
-      }
-    );
+    mutate({
+      name: name.trim(),
+      birthDate: toDateOnly(birthDate),
+      notes: notes.trim() || null,
+      photoUrl,
+    });
   }
 
   return (
@@ -192,13 +195,13 @@ export default function NewFriendScreen() {
           <Image source={{ uri: photoUrl }} style={styles.photoPreview} />
         ) : (
           <View style={styles.photoPlaceholder}>
-            <Text style={styles.photoPlaceholderText}>🎂</Text>
+            <Ionicons name="camera-outline" size={28} color={colors.textMuted} />
           </View>
         )}
         <Text style={styles.photoLabel}>Fotoğraf ekle</Text>
       </Pressable>
 
-      <View style={styles.card}>
+      <View>
         <Text style={styles.label}>İsim</Text>
         <TextInput
           style={styles.input}
@@ -241,20 +244,12 @@ export default function NewFriendScreen() {
         />
       </View>
 
-      <Pressable style={styles.buttonShadowWrap} onPress={handleSubmit} disabled={isPending}>
-        <View style={styles.button}>
-          {isPending ? (
-            <ActivityIndicator color={colors.white} />
-          ) : (
-            <Text style={styles.buttonText}>Kaydet</Text>
-          )}
-        </View>
-      </Pressable>
+      <Button label="Kaydet" onPress={handleSubmit} loading={isPending} style={styles.submit} />
     </ScrollView>
   );
 }
 
-const createStyles = ({ colors, typography, shadow }: Theme) =>
+const createStyles = ({ colors, typography }: Theme) =>
   StyleSheet.create({
     screen: {
       backgroundColor: colors.background,
@@ -263,69 +258,59 @@ const createStyles = ({ colors, typography, shadow }: Theme) =>
       padding: spacing.lg,
       paddingBottom: spacing.xxl,
     },
+    photoPreview: {
+      width: 96,
+      height: 96,
+      borderRadius: radius.full,
+    },
+    photoPlaceholder: {
+      width: 96,
+      height: 96,
+      borderRadius: radius.full,
+      backgroundColor: colors.surface,
+      borderWidth: 1,
+      borderColor: colors.border,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    datePlaceholder: {
+      fontSize: 15,
+      color: colors.textMuted,
+    },
     photoPicker: {
       alignItems: 'center',
       gap: spacing.sm,
-      marginBottom: spacing.lg,
-    },
-    photoPreview: {
-      width: 104,
-      height: 104,
-      borderRadius: radius.full,
-      borderWidth: 3,
-      borderColor: colors.accent,
-    },
-    photoPlaceholder: {
-      width: 104,
-      height: 104,
-      borderRadius: radius.full,
-      backgroundColor: colors.primaryLight,
-      alignItems: 'center',
-      justifyContent: 'center',
-      borderWidth: 3,
-      borderColor: colors.primary,
-      borderStyle: 'dashed',
-    },
-    photoPlaceholderText: {
-      fontSize: 36,
+      marginBottom: spacing.sm,
     },
     photoLabel: {
       ...typography.caption,
-    },
-    card: {
-      backgroundColor: colors.surface,
-      borderRadius: radius.lg,
-      padding: spacing.lg,
-      gap: 4,
+      color: colors.primary,
+      fontWeight: '600',
     },
     label: {
-      ...typography.caption,
+      ...typography.small,
       marginTop: spacing.md,
-      marginBottom: 4,
+      marginBottom: spacing.xs,
     },
     input: {
-      borderWidth: 2,
+      borderWidth: 1,
       borderColor: colors.border,
-      backgroundColor: colors.background,
+      backgroundColor: colors.surface,
       borderRadius: radius.sm,
       paddingHorizontal: spacing.md,
       paddingVertical: 12,
       justifyContent: 'center',
-      minHeight: 46,
+      minHeight: 48,
       fontSize: 15,
       color: colors.textPrimary,
     },
     notesInput: {
-      minHeight: 80,
+      minHeight: 96,
       textAlignVertical: 'top',
     },
     dateText: {
       fontSize: 15,
       color: colors.textPrimary,
-    },
-    datePlaceholder: {
-      fontSize: 15,
-      color: colors.textMuted,
     },
     doneButton: {
       alignSelf: 'flex-end',
@@ -334,22 +319,9 @@ const createStyles = ({ colors, typography, shadow }: Theme) =>
     },
     doneButtonText: {
       color: colors.primary,
-      fontWeight: '800',
+      fontWeight: '600',
     },
-    buttonShadowWrap: {
+    submit: {
       marginTop: spacing.xl,
-      borderRadius: radius.full,
-      ...shadow,
-    },
-    button: {
-      backgroundColor: colors.primary,
-      paddingVertical: 17,
-      borderRadius: radius.full,
-      alignItems: 'center',
-    },
-    buttonText: {
-      color: colors.white,
-      fontWeight: '800',
-      fontSize: 16,
     },
   });

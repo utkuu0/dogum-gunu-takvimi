@@ -1,20 +1,34 @@
 import { useMemo } from 'react';
-import { ActivityIndicator, FlatList, Pressable, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Pressable, SectionList, StyleSheet, Text, View } from 'react-native';
 import { useQuery } from '@tanstack/react-query';
 import { router } from 'expo-router';
 import { format } from 'date-fns';
 import { tr } from 'date-fns/locale';
-import type { Birthday } from '@dogum-gunu/shared';
+import { parseDateOnly, type Birthday } from '@dogum-gunu/shared';
 import { apiClient } from '../../src/api/client';
 import { Avatar } from '../../src/components/Avatar';
-import { GradientView } from '../../src/theme/GradientView';
-import { radius, spacing, type Theme } from '../../src/theme/theme';
+import { Button } from '../../src/components/Button';
+import { spacing, type Theme } from '../../src/theme/theme';
 import { useTheme } from '../../src/theme/ThemeContext';
+
+function groupByProximity(list: Birthday[]) {
+  const groups = [
+    { title: 'Bugün', min: 0, max: 0 },
+    { title: 'Bu hafta', min: 1, max: 7 },
+    { title: 'Bu ay', min: 8, max: 30 },
+    { title: 'Daha sonra', min: 31, max: Infinity },
+  ];
+  return groups
+    .map(({ title, min, max }) => ({
+      title,
+      data: list.filter((item) => item.daysUntil >= min && item.daysUntil <= max),
+    }))
+    .filter((section) => section.data.length > 0);
+}
 
 export default function UpcomingBirthdaysScreen() {
   const theme = useTheme();
   const { colors } = theme;
-  const stripeColors = [colors.primary, colors.secondary, colors.accent];
   const styles = useMemo(() => createStyles(theme), [theme]);
   const { data, isLoading, isError, refetch, isRefetching } = useQuery({
     queryKey: ['friends'],
@@ -35,88 +49,63 @@ export default function UpcomingBirthdaysScreen() {
   if (isError) {
     return (
       <View style={styles.center}>
-        <Text style={styles.errorEmoji}>😕</Text>
         <Text style={styles.errorText}>Doğum günleri yüklenemedi.</Text>
+        <Button label="Tekrar dene" variant="secondary" onPress={() => refetch()} />
       </View>
     );
   }
 
   return (
-    <View style={styles.container}>
-      <FlatList
-        data={data}
-        keyExtractor={(item) => item.friendId}
-        onRefresh={refetch}
-        refreshing={isRefetching}
-        contentContainerStyle={data?.length ? styles.list : styles.emptyList}
-        ListHeaderComponent={
-          data?.length ? (
-            <View style={styles.listHeader}>
-              <Text style={styles.listHeaderTitle}>Doğum günleri</Text>
-              <View style={styles.countPill}>
-                <Text style={styles.countPillText}>{data.length}</Text>
-              </View>
+    <SectionList
+      style={styles.container}
+      sections={groupByProximity(data ?? [])}
+      keyExtractor={(item) => item.friendId}
+      onRefresh={refetch}
+      refreshing={isRefetching}
+      stickySectionHeadersEnabled={false}
+      contentContainerStyle={data?.length ? styles.list : styles.emptyList}
+      ListEmptyComponent={
+        <View style={styles.center}>
+          <Text style={styles.emptyTitle}>Henüz kimse yok</Text>
+          <Text style={styles.emptyText}>
+            Bir arkadaşını ekle, doğum günü yaklaşınca haber verelim.
+          </Text>
+          <Button label="Arkadaş ekle" onPress={() => router.push('/friend/new')} />
+        </View>
+      }
+      renderSectionHeader={({ section }) => (
+        <Text style={styles.sectionTitle}>{section.title}</Text>
+      )}
+      ItemSeparatorComponent={() => <View style={styles.separator} />}
+      renderItem={({ item }) => {
+        const isToday = item.daysUntil === 0;
+        const formattedDate = format(parseDateOnly(item.birthDate), 'd MMMM', { locale: tr });
+
+        return (
+          <Pressable
+            style={({ pressed }) => [styles.row, pressed && styles.rowPressed]}
+            onPress={() => router.push({ pathname: '/friend/[id]', params: { id: item.friendId } })}
+          >
+            <Avatar name={item.name} photoUrl={item.photoUrl} />
+            <View style={styles.rowText}>
+              <Text style={styles.name} numberOfLines={1}>
+                {item.name}
+              </Text>
+              <Text style={styles.meta} numberOfLines={1}>
+                {formattedDate} · {item.turningAge} yaş
+              </Text>
             </View>
-          ) : null
-        }
-        ListEmptyComponent={
-          <View style={styles.center}>
-            <GradientView
-              colors={[colors.primaryLight, colors.secondaryLight]}
-              style={styles.emptyIconCircle}
-            >
-              <Text style={styles.emptyIconEmoji}>🎈</Text>
-            </GradientView>
-            <Text style={styles.emptyTitle}>Henüz arkadaş eklemedin</Text>
-            <Text style={styles.emptyText}>İlk arkadaşını ekle, doğum gününü kaçırma.</Text>
-            <Pressable style={styles.emptyButton} onPress={() => router.push('/friend/new')}>
-              <Text style={styles.emptyButtonText}>+ İlk arkadaşını ekle</Text>
-            </Pressable>
-          </View>
-        }
-        renderItem={({ item, index }) => {
-          const isToday = item.daysUntil === 0;
-          const formattedDate = format(new Date(item.birthDate), 'd MMMM', { locale: tr });
-          const accentColor = isToday ? colors.accent : stripeColors[index % stripeColors.length];
-
-          return (
-            <Pressable
-              style={[styles.card, isToday && styles.cardToday]}
-              onPress={() =>
-                router.push({ pathname: '/friend/[id]', params: { id: item.friendId } })
-              }
-            >
-              <View style={[styles.stripe, { backgroundColor: accentColor }]} />
-              <Avatar name={item.name} photoUrl={item.photoUrl} ring={isToday} />
-              <View style={styles.cardTextGroup}>
-                <Text style={styles.cardName} numberOfLines={1}>
-                  {item.name}
-                </Text>
-                <Text style={styles.cardMeta} numberOfLines={1}>
-                  {formattedDate} · {item.turningAge} yaşına giriyor
-                </Text>
-              </View>
-              <View style={[styles.badge, isToday && styles.badgeToday]}>
-                <Text style={[styles.badgeNumber, isToday && styles.badgeTextToday]}>
-                  {isToday ? '🎉' : item.daysUntil}
-                </Text>
-                <Text style={[styles.badgeLabel, isToday && styles.badgeTextToday]}>
-                  {isToday ? 'Bugün' : 'gün'}
-                </Text>
-              </View>
-            </Pressable>
-          );
-        }}
-      />
-
-      <Pressable style={styles.fab} onPress={() => router.push('/friend/new')}>
-        <Text style={styles.fabText}>+</Text>
-      </Pressable>
-    </View>
+            <Text style={[styles.days, isToday && styles.daysToday]}>
+              {isToday ? 'Bugün' : `${item.daysUntil} gün`}
+            </Text>
+          </Pressable>
+        );
+      }}
+    />
   );
 }
 
-const createStyles = ({ colors, typography, shadow, shadowSm }: Theme) =>
+const createStyles = ({ colors, typography }: Theme) =>
   StyleSheet.create({
     container: {
       flex: 1,
@@ -127,152 +116,60 @@ const createStyles = ({ colors, typography, shadow, shadowSm }: Theme) =>
       alignItems: 'center',
       justifyContent: 'center',
       padding: spacing.xl,
-      gap: spacing.sm,
+      gap: spacing.md,
     },
     list: {
-      padding: spacing.lg,
-      paddingBottom: 120,
-      gap: spacing.md,
+      paddingBottom: spacing.xxl,
     },
     emptyList: {
       flexGrow: 1,
     },
-    listHeader: {
+    sectionTitle: {
+      ...typography.small,
+      paddingHorizontal: spacing.lg,
+      paddingTop: spacing.xl,
+      paddingBottom: spacing.sm,
+    },
+    row: {
       flexDirection: 'row',
       alignItems: 'center',
-      justifyContent: 'space-between',
-      marginBottom: spacing.sm,
-      paddingHorizontal: spacing.xs,
+      gap: spacing.md,
+      paddingHorizontal: spacing.lg,
+      paddingVertical: spacing.md,
+      backgroundColor: colors.surface,
     },
-    listHeaderTitle: {
-      ...typography.title,
-      fontSize: 22,
+    rowPressed: {
+      backgroundColor: colors.primarySoft,
     },
-    countPill: {
-      minWidth: 30,
-      height: 30,
-      borderRadius: radius.full,
-      backgroundColor: colors.secondary,
-      alignItems: 'center',
-      justifyContent: 'center',
-      paddingHorizontal: spacing.sm,
+    separator: {
+      height: StyleSheet.hairlineWidth,
+      backgroundColor: colors.border,
     },
-    countPillText: {
-      color: colors.white,
-      fontWeight: '800',
-      fontSize: 13,
+    rowText: {
+      flex: 1,
     },
-    emptyIconCircle: {
-      width: 96,
-      height: 96,
-      borderRadius: radius.full,
-      alignItems: 'center',
-      justifyContent: 'center',
-      marginBottom: spacing.sm,
+    name: {
+      ...typography.subheading,
     },
-    emptyIconEmoji: {
-      fontSize: 44,
+    meta: {
+      ...typography.caption,
+      marginTop: 2,
+    },
+    days: {
+      ...typography.caption,
+    },
+    daysToday: {
+      color: colors.primary,
+      fontWeight: '700',
     },
     emptyTitle: {
       ...typography.heading,
     },
     emptyText: {
       ...typography.caption,
-      marginBottom: spacing.sm,
       textAlign: 'center',
     },
-    emptyButton: {
-      marginTop: spacing.sm,
-      paddingVertical: 15,
-      paddingHorizontal: spacing.xl,
-      borderRadius: radius.full,
-      backgroundColor: colors.primary,
-      alignItems: 'center',
-      ...shadow,
-    },
-    emptyButtonText: {
-      color: colors.white,
-      fontWeight: '800',
-    },
-    errorEmoji: {
-      fontSize: 36,
-    },
     errorText: {
-      color: colors.dangerDark,
-    },
-    card: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      gap: spacing.md,
-      backgroundColor: colors.surface,
-      borderRadius: radius.lg,
-      padding: spacing.md,
-      overflow: 'hidden',
-      ...shadowSm,
-    },
-    stripe: {
-      position: 'absolute',
-      left: 0,
-      top: 0,
-      bottom: 0,
-      width: 6,
-    },
-    cardToday: {
-      backgroundColor: colors.accentLight,
-    },
-    cardTextGroup: {
-      flex: 1,
-      marginLeft: spacing.xs,
-    },
-    cardName: {
-      ...typography.subheading,
-    },
-    cardMeta: {
-      marginTop: 2,
-      ...typography.caption,
-    },
-    badge: {
-      minWidth: 56,
-      backgroundColor: colors.background,
-      borderRadius: radius.md,
-      paddingHorizontal: spacing.sm,
-      paddingVertical: 6,
-      alignItems: 'center',
-    },
-    badgeToday: {
-      backgroundColor: colors.accent,
-    },
-    badgeNumber: {
-      fontSize: 20,
-      lineHeight: 24,
-      fontWeight: '900',
-      color: colors.primary,
-    },
-    badgeLabel: {
-      fontSize: 11,
-      fontWeight: '700',
-      color: colors.textSecondary,
-    },
-    badgeTextToday: {
-      color: colors.white,
-    },
-    fab: {
-      position: 'absolute',
-      right: 24,
-      bottom: 104,
-      width: 60,
-      height: 60,
-      borderRadius: radius.full,
-      backgroundColor: colors.primary,
-      borderWidth: 3,
-      borderColor: colors.surface,
-      alignItems: 'center',
-      justifyContent: 'center',
-      ...shadow,
-    },
-    fabText: {
-      color: colors.white,
-      fontSize: 30,
-      lineHeight: 32,
+      color: colors.danger,
     },
   });
