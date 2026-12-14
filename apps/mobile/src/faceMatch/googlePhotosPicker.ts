@@ -1,4 +1,5 @@
 import { File, Paths } from 'expo-file-system';
+import * as MediaLibrary from 'expo-media-library';
 import { apiClient } from '../api/client';
 
 export interface PickerSession {
@@ -66,4 +67,30 @@ export async function downloadPickedItem(item: PickedMediaItem, accessToken: str
     idempotent: true,
   });
   return file.uri;
+}
+
+/**
+ * Fotoğrafın asıl boyutlu halini (`=d`) indirip telefonun galerisine kaydeder.
+ * Google'ın verdiği baseUrl yaklaşık 60 dakika geçerli.
+ */
+export async function savePickedPhotoToGallery(
+  photo: { baseUrl: string; mimeType: string },
+  accessToken: string
+): Promise<void> {
+  const permission = await MediaLibrary.requestPermissionsAsync(true);
+  if (!permission.granted) {
+    throw new Error('Galeriye kaydetmek için izin vermelisin.');
+  }
+
+  const extension = photo.mimeType.split('/')[1]?.replace('jpeg', 'jpg') || 'jpg';
+  const destination = new File(Paths.cache, `google-photos-${Date.now()}.${extension}`);
+  const file = await File.downloadFileAsync(`${photo.baseUrl}=d`, destination, {
+    headers: { Authorization: `Bearer ${accessToken}` },
+    idempotent: true,
+  });
+  try {
+    await MediaLibrary.Asset.create(file.uri);
+  } finally {
+    file.delete();
+  }
 }

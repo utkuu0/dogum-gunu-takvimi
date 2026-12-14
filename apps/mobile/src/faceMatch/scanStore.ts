@@ -12,6 +12,8 @@ export interface MatchItem {
   thumbnailUri: string;
   similarity: number;
   source: 'device' | 'google-photos';
+  /** Sadece Google Photos eşleşmelerinde: asıl dosyayı indirebilmek için. */
+  remote?: { baseUrl: string; mimeType: string };
 }
 
 /** "Neden eşleşme yok?" sorusunu yanıtlamak için tarama sırasında toplanan sayılar. */

@@ -33,6 +33,7 @@ import {
   createPickerSession,
   getDownloadToken,
   listPickedItems,
+  savePickedPhotoToGallery,
   waitForSelection,
 } from '../../../src/faceMatch/googlePhotosPicker';
 import { matchGooglePhotosItems } from '../../../src/faceMatch/scanLoop';
@@ -57,6 +58,8 @@ export default function ScanScreen() {
   const [references, setReferences] = useState<number[][] | 'loading'>('loading');
   const [confirming, setConfirming] = useState(false);
   const [previewUri, setPreviewUri] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [savedIds, setSavedIds] = useState<ReadonlySet<string>>(() => new Set());
 
   useEffect(() => {
     return subscribeScanEntry(id, setEntry);
@@ -88,6 +91,38 @@ export default function ScanScreen() {
       Alert.alert('Eklenemedi', err instanceof Error ? err.message : 'Bilinmeyen hata.');
     } finally {
       setConfirming(false);
+    }
+  }
+
+  /** Google Photos eşleşmelerini telefonun galerisine indirir; biri hata verirse diğerleri sürer. */
+  async function saveToGallery(items: MatchItem[]) {
+    setSaving(true);
+    let saved = 0;
+    let firstError: string | undefined;
+    try {
+      const accessToken = await getDownloadToken();
+      for (const item of items) {
+        if (!item.remote) continue;
+        try {
+          await savePickedPhotoToGallery(item.remote, accessToken);
+          saved += 1;
+          setSavedIds((ids) => new Set(ids).add(item.assetId));
+        } catch (err) {
+          firstError ??= serverMessage(err);
+        }
+      }
+    } catch (err) {
+      firstError = serverMessage(err);
+    } finally {
+      setSaving(false);
+    }
+    if (firstError) {
+      Alert.alert(
+        'İndirilemedi',
+        `${saved} / ${items.length} fotoğraf kaydedildi. ${firstError}\n\nSeçimin üzerinden bir saat geçtiyse fotoğrafları Google Photos’tan yeniden seç.`
+      );
+    } else {
+      Alert.alert('İndirildi', `${saved} fotoğraf galerine kaydedildi.`);
     }
   }
 
@@ -181,6 +216,9 @@ export default function ScanScreen() {
   const scanning = scanState.phase === 'scanning';
   const googlePhotosBusy = googlePhotosState.phase !== 'idle' && googlePhotosState.phase !== 'done';
 
+  const unsaved = matches.filter((m) => m.remote && !savedIds.has(m.assetId));
+  const preview = matches.find((m) => m.uri === previewUri);
+
   if (references === 'loading') {
     return (
       <View style={styles.center}>
@@ -268,6 +306,17 @@ export default function ScanScreen() {
         <Text style={styles.resultSummary}>{matches.length} eşleşme bulundu.</Text>
       )}
 
+      {unsaved.length > 0 && (
+        <Button
+          label={`Google Photos eşleşmelerini indir (${unsaved.length})`}
+          variant="secondary"
+          icon="download-outline"
+          onPress={() => void saveToGallery(unsaved)}
+          loading={saving}
+          style={styles.wide}
+        />
+      )}
+
       {error && (
         <View style={styles.errorBox}>
           <Text style={styles.errorText}>{error}</Text>
@@ -317,6 +366,16 @@ export default function ScanScreen() {
                 loading={confirming}
                 disabled={scanning}
               />
+              {preview?.remote && (
+                <Button
+                  label={savedIds.has(preview.assetId) ? 'Galeriye kaydedildi' : 'Galeriye indir'}
+                  variant="secondary"
+                  icon="download-outline"
+                  onPress={() => void saveToGallery([preview])}
+                  loading={saving}
+                  disabled={savedIds.has(preview.assetId)}
+                />
+              )}
             </>
           )}
         </Pressable>
@@ -435,10 +494,11 @@ const createStyles = ({ colors, typography }: Theme) =>
       backgroundColor: 'rgba(0,0,0,0.9)',
       alignItems: 'center',
       justifyContent: 'center',
+      gap: spacing.sm,
     },
     previewImage: {
       width: '100%',
-      height: '75%',
+      height: '70%',
       marginBottom: spacing.lg,
     },
   });

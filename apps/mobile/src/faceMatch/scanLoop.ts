@@ -63,6 +63,7 @@ export async function matchGooglePhotosItems(
           thumbnailUri,
           similarity,
           source: 'google-photos',
+          remote: { baseUrl: item.baseUrl, mimeType: item.mimeType },
         });
       }
     } catch {
