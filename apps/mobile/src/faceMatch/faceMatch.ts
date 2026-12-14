@@ -1,6 +1,12 @@
 import { Image } from 'react-native';
 import { File, Paths } from 'expo-file-system';
-import { ImageManipulator, SaveFormat } from 'expo-image-manipulator';
+import {
+  ImageManipulator,
+  SaveFormat,
+  type ImageManipulatorContext,
+  type ImageResult,
+  type SaveOptions,
+} from 'expo-image-manipulator';
 import FaceDetection, { type Face } from '@react-native-ml-kit/face-detection';
 import { decode as decodeJpeg } from 'jpeg-js';
 import { toByteArray as base64ToByteArray } from 'base64-js';
@@ -78,6 +84,30 @@ function getImageSize(uri: string): Promise<{ width: number; height: number }> {
   });
 }
 
+/**
+ * Görüntüyü işleyip dosyaya yazar. Bağlam nesnesi iş bitene kadar elde tutulmalı: tek
+ * satırlık zincirde bellek temizleyici onu erken toplayabiliyor ve işlem
+ * JobCancellationException ile iptal oluyor.
+ */
+async function renderImage(
+  uri: string,
+  edit: (context: ImageManipulatorContext) => void,
+  options: SaveOptions
+): Promise<ImageResult> {
+  const context = ImageManipulator.manipulate(uri);
+  try {
+    edit(context);
+    const image = await context.renderAsync();
+    try {
+      return await image.saveAsync(options);
+    } finally {
+      image.release();
+    }
+  } finally {
+    context.release();
+  }
+}
+
 interface DetectionSource {
   /** Tespitin ve sonraki kırpmanın yapıldığı (gerekirse küçültülmüş) fotoğrafın uri'si. */
   uri: string;
@@ -104,8 +134,10 @@ async function detectFaces(uri: string): Promise<DetectionSource> {
     width = Math.round(original.width * scale);
     height = Math.round(original.height * scale);
 
-    const imageRef = await ImageManipulator.manipulate(uri).resize({ width, height }).renderAsync();
-    const resized = await imageRef.saveAsync({ format: SaveFormat.JPEG, compress: 0.9 });
+    const resized = await renderImage(uri, (context) => context.resize({ width, height }), {
+      format: SaveFormat.JPEG,
+      compress: 0.9,
+    });
     detectionUri = resized.uri;
   }
 
@@ -173,11 +205,14 @@ async function alignFace(source: DetectionSource, face: Face): Promise<AlignedFa
   const outWidth = Math.max(1, Math.round(width * scale));
   const outHeight = Math.max(1, Math.round(height * scale));
 
-  const imageRef = await ImageManipulator.manipulate(source.uri)
-    .crop({ originX, originY, width, height })
-    .resize({ width: outWidth, height: outHeight })
-    .renderAsync();
-  const result = await imageRef.saveAsync({ format: SaveFormat.JPEG, compress: 1, base64: true });
+  const result = await renderImage(
+    source.uri,
+    (context) =>
+      context
+        .crop({ originX, originY, width, height })
+        .resize({ width: outWidth, height: outHeight }),
+    { format: SaveFormat.JPEG, compress: 1, base64: true }
+  );
 
   if (!result.base64) {
     throw new Error('Kırpılan yüz fotoğrafı base64 formatına çevrilemedi.');
@@ -276,27 +311,6 @@ export async function tryGetReferenceFace(photoUri: string): Promise<EmbeddedFac
   return embedFace(source, pickLargestFace(source.faces));
 }
 
-/**
- * Grup fotoğrafında referanslara en çok benzeyen yüzü döndürür ("bu o" diye eklemek için).
- */
-export async function getBestMatchingFace(
-  photoUri: string,
-  references: number[][]
-): Promise<EmbeddedFace | null> {
-  const source = await detectFaces(photoUri);
-  let best: EmbeddedFace | null = null;
-  let bestScore = -Infinity;
-  for (const face of source.faces) {
-    const embedded = await embedFace(source, face);
-    const score = bestSimilarity(references, [embedded.embedding]);
-    if (score > bestScore) {
-      best = embedded;
-      bestScore = score;
-    }
-  }
-  return best;
-}
-
 /** Fotoğraftaki yüzlerden herhangi birinin, referanslardan herhangi birine en yüksek benzerliği. */
 export function bestSimilarity(references: number[][], embeddings: number[][]): number {
   let best = -1;
@@ -327,9 +341,9 @@ export async function getAllFaceEmbeddings(photoUri: string): Promise<number[][]
  * eşleşmede ciddi bir UI kasmasına yol açıyor.
  */
 export async function createThumbnail(uri: string, maxDimension = 300): Promise<string> {
-  const imageRef = await ImageManipulator.manipulate(uri)
-    .resize({ width: maxDimension })
-    .renderAsync();
-  const result = await imageRef.saveAsync({ format: SaveFormat.JPEG, compress: 0.6 });
+  const result = await renderImage(uri, (context) => context.resize({ width: maxDimension }), {
+    format: SaveFormat.JPEG,
+    compress: 0.6,
+  });
   return result.uri;
 }

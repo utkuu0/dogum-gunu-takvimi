@@ -9,7 +9,9 @@ let dbPromise: Promise<SQLiteDatabase> | null = null;
  * Yüz kırpma/hizalama yöntemi her değiştiğinde artır: eski embedding'ler yenileriyle
  * karşılaştırılamaz, tarama önbelleği ve sonuçları silinir.
  */
-const SCHEMA_VERSION = 2;
+const SCHEMA_VERSION = 3;
+/** Bu sürümden önceki embedding önbelleği eski hizalamayla üretildi. */
+const EMBEDDING_VERSION = 2;
 
 async function openDb(): Promise<SQLiteDatabase> {
   const db = await openDatabaseAsync(DB_NAME);
@@ -40,9 +42,17 @@ async function openDb(): Promise<SQLiteDatabase> {
   `);
 
   const row = await db.getFirstAsync<{ user_version: number }>('PRAGMA user_version');
-  if ((row?.user_version ?? 0) < SCHEMA_VERSION) {
+  if ((row?.user_version ?? 0) < EMBEDDING_VERSION) {
     await db.execAsync(`
       DELETE FROM scanned_photos;
+      DELETE FROM scan_summaries;
+    `);
+  }
+  if ((row?.user_version ?? 0) < SCHEMA_VERSION) {
+    // Sonradan referans fotoğraf ekleme kaldırıldı: eklenmiş olanlar ve onlarla bulunan
+    // sonuçlar silinir, profil fotoğrafından gelen referans kalır.
+    await db.execAsync(`
+      DELETE FROM face_references WHERE source != 'profile';
       DELETE FROM scan_summaries;
       PRAGMA user_version = ${SCHEMA_VERSION};
     `);
@@ -60,14 +70,10 @@ function getDb(): Promise<SQLiteDatabase> {
   return dbPromise;
 }
 
-// --- face_references: arkadaş başına bir ya da daha fazla referans yüz (cihaz-local) ---
-
-/** 'profile' arkadaşın profil fotoğrafından, 'extra' kullanıcının sonradan eklediklerinden. */
-export type FaceReferenceSource = 'profile' | 'extra';
+// --- face_references: arkadaşın profil fotoğrafından gelen referans yüz (cihaz-local) ---
 
 export interface FaceReference {
   id: number;
-  source: FaceReferenceSource;
   embedding: number[];
   thumbnail: string;
 }
@@ -76,29 +82,16 @@ export async function getFaceReferences(friendId: string): Promise<FaceReference
   const db = await getDb();
   const rows = await db.getAllAsync<{
     id: number;
-    source: FaceReferenceSource;
     embedding: string;
     thumbnail: string;
   }>(
-    'SELECT id, source, embedding, thumbnail FROM face_references WHERE friendId = ? ORDER BY id',
+    'SELECT id, embedding, thumbnail FROM face_references WHERE friendId = ? ORDER BY id',
     [friendId]
   );
   return rows.map((row) => ({ ...row, embedding: JSON.parse(row.embedding) as number[] }));
 }
 
-export async function addFaceReference(
-  friendId: string,
-  face: { embedding: number[]; thumbnail: string },
-  source: FaceReferenceSource = 'extra'
-): Promise<void> {
-  const db = await getDb();
-  await db.runAsync(
-    'INSERT INTO face_references (friendId, source, embedding, thumbnail) VALUES (?, ?, ?, ?)',
-    [friendId, source, JSON.stringify(face.embedding), face.thumbnail]
-  );
-}
-
-/** Profil fotoğrafından gelen referansı değiştirir (null ise kaldırır); ekstralar kalır. */
+/** Profil fotoğrafından gelen referansı değiştirir (null ise kaldırır). */
 export async function setProfileReference(
   friendId: string,
   face: { embedding: number[]; thumbnail: string } | null
@@ -108,15 +101,13 @@ export async function setProfileReference(
     friendId,
   ]);
   await db.runAsync('DELETE FROM face_profiles WHERE friendId = ?', [friendId]);
-  if (face) await addFaceReference(friendId, face, 'profile');
+  if (face) {
+    await db.runAsync(
+      "INSERT INTO face_references (friendId, source, embedding, thumbnail) VALUES (?, 'profile', ?, ?)",
+      [friendId, JSON.stringify(face.embedding), face.thumbnail]
+    );
+  }
   // Yeni yüz için eski tarama sonuçları geçerli değil.
-  await deleteScanSummary(friendId);
-}
-
-export async function deleteFaceReference(friendId: string, referenceId: number): Promise<void> {
-  const db = await getDb();
-  await db.runAsync('DELETE FROM face_references WHERE id = ?', [referenceId]);
-  // Silinen fotoğraf yanlış kişiyse onun eşleşmeleri de ekranda kalmasın.
   await deleteScanSummary(friendId);
 }
 

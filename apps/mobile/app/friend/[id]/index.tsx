@@ -26,7 +26,6 @@ import {
 import { apiClient } from '../../../src/api/client';
 import { Avatar } from '../../../src/components/Avatar';
 import { Button } from '../../../src/components/Button';
-import { FacePhotos } from '../../../src/components/FacePhotos';
 import { deleteFaceData, getScanSummary, setProfileReference } from '../../../src/faceMatch/db';
 import { loadFaceReferences } from '../../../src/faceMatch/references';
 import { updateScanEntry } from '../../../src/faceMatch/scanStore';
@@ -228,7 +227,6 @@ export default function FriendDetailScreen() {
         />
       </View>
 
-      {faceReferences && <FacePhotos friendId={id} references={faceReferences} />}
     </ScrollView>
   );
 }

@@ -22,11 +22,24 @@ interface Job {
   stats: Omit<ScanStats, 'threshold'>;
 }
 
-const jobs = new Map<string, Job>();
-let running = false;
-/** Galerideki fotoğraf sayısı; liste okunana kadar 0. */
-let total = 0;
-let threshold = 0;
+interface Engine {
+  jobs: Map<string, Job>;
+  running: boolean;
+  /** Galerideki fotoğraf sayısı; liste okunana kadar 0. */
+  total: number;
+  threshold: number;
+}
+
+// Geliştirme sırasında bu dosya canlı yenilenebiliyor. Durum globalThis'te durmazsa süren
+// tarama eski kopyada kalır ve İptal butonu onu bulamaz.
+const globals = globalThis as typeof globalThis & { galleryScanEngine?: Engine };
+const engine = (globals.galleryScanEngine ??= {
+  jobs: new Map<string, Job>(),
+  running: false,
+  total: 0,
+  threshold: 0,
+});
+const { jobs } = engine;
 
 export async function startGalleryScan(
   friendId: string,
@@ -43,11 +56,11 @@ export async function startGalleryScan(
   updateScanEntry(friendId, {
     error: null,
     matches: getScanEntry(friendId).matches.filter((m) => m.source !== 'device'),
-    scanState: { phase: 'scanning', processed: 0, total },
+    scanState: { phase: 'scanning', processed: 0, total: engine.total },
   });
 
   // Süren bir tarama varsa yeni iş ona kendiliğinden katılır.
-  if (!running) await startEngine(color);
+  if (!engine.running) await startEngine(color);
 }
 
 /** Yalnızca bu arkadaşın taramasını durdurur; diğerleri sürer. */
@@ -62,16 +75,16 @@ async function finishJob(friendId: string, job: Job, cancelled: boolean): Promis
     scanState: {
       phase: 'done',
       processed: job.processed,
-      total,
+      total: engine.total,
       cancelled,
-      stats: { ...job.stats, threshold },
+      stats: { ...job.stats, threshold: engine.threshold },
     },
   });
   try {
     await saveScanSummary(friendId, {
       scannedAt: Date.now(),
       processed: job.processed,
-      total,
+      total: engine.total,
       cancelled,
       matches: job.matches,
     });
@@ -89,14 +102,14 @@ function failAll(message: string): void {
 }
 
 async function startEngine(color: string): Promise<void> {
-  running = true;
-  total = 0;
+  engine.running = true;
+  engine.total = 0;
   try {
     const permission = await MediaLibrary.requestPermissionsAsync();
     if (!permission.granted) {
       Alert.alert('İzin gerekli', 'Galeriyi tarayabilmek için medya erişim izni vermelisin.');
       failAll('Galeri izni verilmedi.');
-      running = false;
+      engine.running = false;
       return;
     }
 
@@ -104,8 +117,8 @@ async function startEngine(color: string): Promise<void> {
       .eq(MediaLibrary.AssetField.MEDIA_TYPE, MediaLibrary.MediaType.IMAGE)
       .orderBy({ key: MediaLibrary.AssetField.CREATION_TIME, ascending: false })
       .exeForMetadata();
-    threshold = await getMatchThreshold();
-    total = metadata.length;
+    engine.threshold = await getMatchThreshold();
+    engine.total = metadata.length;
 
     const run = () => runEngine(metadata, color);
     if (Platform.OS === 'android') {
@@ -113,18 +126,18 @@ async function startEngine(color: string): Promise<void> {
       await BackgroundService.start(run, {
         taskName: 'GaleriTaramasi',
         taskTitle: 'Galeri taranıyor',
-        taskDesc: `0 / ${total} fotoğraf tarandı`,
+        taskDesc: `0 / ${engine.total} fotoğraf tarandı`,
         taskIcon: { name: 'ic_launcher', type: 'mipmap' },
         color,
         foregroundServiceType: ['dataSync'],
-        progressBar: { max: total, value: 0, indeterminate: false },
+        progressBar: { max: engine.total, value: 0, indeterminate: false },
       });
     } else {
       await run();
     }
   } catch (err) {
     failAll(err instanceof Error ? `Tarama başlatılamadı: ${err.message}` : 'Tarama başlatılamadı.');
-    running = false;
+    engine.running = false;
   }
 }
 
@@ -133,10 +146,10 @@ async function runEngine(metadata: MediaLibrary.AssetMetadata[], color: string):
 
   try {
     for (let index = 0; jobs.size > 0 && !serviceStopped(); index++) {
-      if (total > 0) await processPhoto(metadata[index % total].id);
+      if (engine.total > 0) await processPhoto(metadata[index % engine.total].id);
 
       for (const [friendId, job] of jobs) {
-        if (job.processed >= total) await finishJob(friendId, job, false);
+        if (job.processed >= engine.total) await finishJob(friendId, job, false);
       }
 
       if (Platform.OS === 'android' && jobs.size > 0) {
@@ -144,8 +157,8 @@ async function runEngine(metadata: MediaLibrary.AssetMetadata[], color: string):
         const processed = Math.min(...[...jobs.values()].map((job) => job.processed));
         BackgroundService.updateNotification({
           taskTitle: jobs.size > 1 ? `Galeri taranıyor (${jobs.size} kişi)` : 'Galeri taranıyor',
-          taskDesc: `${processed} / ${total} fotoğraf tarandı`,
-          progressBar: { max: total, value: processed, indeterminate: false },
+          taskDesc: `${processed} / ${engine.total} fotoğraf tarandı`,
+          progressBar: { max: engine.total, value: processed, indeterminate: false },
         }).catch(() => {});
       }
     }
@@ -158,7 +171,7 @@ async function runEngine(metadata: MediaLibrary.AssetMetadata[], color: string):
     if (Platform.OS === 'android' && BackgroundService.isRunning()) {
       await BackgroundService.stop();
     }
-    running = false;
+    engine.running = false;
     // Servis kapanırken başlatılan bir tarama varsa onun için döngüyü yeniden aç.
     if (jobs.size > 0) void startEngine(color);
   }
@@ -181,7 +194,7 @@ async function processPhoto(assetId: string): Promise<void> {
   let match: MatchItem | null = null;
   for (const [friendId, job] of [...jobs]) {
     const similarity = bestSimilarity(job.references, embeddings);
-    if (similarity >= threshold) {
+    if (similarity >= engine.threshold) {
       try {
         match ??= await createMatch(assetId, similarity);
       } catch (err) {
@@ -191,7 +204,7 @@ async function processPhoto(assetId: string): Promise<void> {
     // Beklerken bu iş iptal edilmiş olabilir.
     if (jobs.get(friendId) !== job) continue;
 
-    if (match && similarity >= threshold) {
+    if (match && similarity >= engine.threshold) {
       job.matches = [...job.matches, { ...match, similarity }].sort(
         (a, b) => b.similarity - a.similarity
       );
@@ -212,8 +225,8 @@ async function processPhoto(assetId: string): Promise<void> {
       scanState: {
         phase: 'scanning',
         processed: job.processed,
-        total,
-        stats: { ...job.stats, threshold },
+        total: engine.total,
+        stats: { ...job.stats, threshold: engine.threshold },
       },
     });
   }

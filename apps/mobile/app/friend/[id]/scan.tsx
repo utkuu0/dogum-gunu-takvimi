@@ -16,14 +16,11 @@ import * as WebBrowser from 'expo-web-browser';
 import { useLocalSearchParams } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { Button } from '../../../src/components/Button';
-import { queryClient } from '../../../src/api/queryClient';
 import {
-  addFaceReference,
   clearScanCache,
   getFaceReferences,
   getScanSummary,
 } from '../../../src/faceMatch/db';
-import { getBestMatchingFace } from '../../../src/faceMatch/faceMatch';
 import {
   GooglePhotosAuthCancelledError,
   connectGooglePhotos,
@@ -56,7 +53,6 @@ export default function ScanScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const [entry, setEntry] = useState<ScanEntry>(() => getScanEntry(id));
   const [references, setReferences] = useState<number[][] | 'loading'>('loading');
-  const [confirming, setConfirming] = useState(false);
   const [previewUri, setPreviewUri] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [savedIds, setSavedIds] = useState<ReadonlySet<string>>(() => new Set());
@@ -68,31 +64,6 @@ export default function ScanScreen() {
   useEffect(() => {
     getFaceReferences(id).then((list) => setReferences(list.map((r) => r.embedding)));
   }, [id]);
-
-  /** Kullanıcının onayladığı eşleşmeyi referanslara ekler; yeni görünümü de tanınır. */
-  async function confirmMatch(uri: string) {
-    if (references === 'loading') return;
-    setConfirming(true);
-    try {
-      const face = await getBestMatchingFace(uri, references);
-      if (!face) {
-        Alert.alert('Yüz bulunamadı', 'Bu fotoğraf eklenemedi.');
-        return;
-      }
-      await addFaceReference(id, face);
-      setReferences([...references, face.embedding]);
-      queryClient.invalidateQueries({ queryKey: ['faceReferences', id] });
-      setPreviewUri(null);
-      Alert.alert(
-        'Eklendi',
-        'Galeriyi tekrar tararsan bu görünümüne benzeyen fotoğraflar da bulunur. Önceden taranan fotoğraflar hızlı geçilir.'
-      );
-    } catch (err) {
-      Alert.alert('Eklenemedi', err instanceof Error ? err.message : 'Bilinmeyen hata.');
-    } finally {
-      setConfirming(false);
-    }
-  }
 
   /** Google Photos eşleşmelerini telefonun galerisine indirir; biri hata verirse diğerleri sürer. */
   async function saveToGallery(items: MatchItem[]) {
@@ -255,33 +226,22 @@ export default function ScanScreen() {
         style={styles.wide}
       />
 
-      <Text style={styles.backgroundHint}>
-        Telefonunda olmayan fotoğraflar (örneğin eski cihazındakiler) için Google Photos’tan seç. Açılan
-        ekranda kişinin adıyla arayıp fotoğrafları topluca işaretleyebilirsin.
-      </Text>
-
       {googlePhotosState.phase === 'connecting' && (
         <Text style={styles.progressText}>Google Photos yetkilendirmesi bekleniyor…</Text>
       )}
       {googlePhotosState.phase === 'waiting-for-selection' && (
         <Text style={styles.progressText}>
-          Tarayıcıda açılan Google Photos ekranında fotoğraf seç, seçim bitince buraya otomatik
-          dönülecek.
+          Fotoğraf seçimi bekleniyor…
         </Text>
       )}
       {googlePhotosState.phase === 'matching' && (
         <Text style={styles.progressText}>
-          {googlePhotosState.processed} / {googlePhotosState.total} seçilen fotoğraf işleniyor… Bitene
-          kadar uygulamayı açık tut.
+          {googlePhotosState.processed} / {googlePhotosState.total} seçilen fotoğraf işleniyor…
         </Text>
       )}
 
-      {scanning && (
-        <Text style={styles.backgroundHint}>
-          {Platform.OS === 'android'
-            ? 'Tarama arka planda da sürer. Bu sırada başka bir arkadaşının ekranından onun taramasını da başlatabilirsin.'
-            : 'iOS kısıtları nedeniyle tarama sırasında uygulamayı önde tutman gerekiyor.'}
-        </Text>
+      {scanning && Platform.OS === 'ios' && (
+        <Text style={styles.backgroundHint}>Tarama sırasında uygulamayı önde tut.</Text>
       )}
 
       {scanState.phase !== 'idle' && (
@@ -296,16 +256,6 @@ export default function ScanScreen() {
                 : `Galeri taraması bitti — ${scanState.processed} fotoğraf tarandı.`)}
           </Text>
         </View>
-      )}
-
-      {scanState.phase !== 'idle' && scanState.stats && (
-        <Text style={styles.progressText} selectable>
-          Yüz bulunan: {scanState.stats.withFace} · Hata: {scanState.stats.failed} · En yüksek
-          benzerlik:{' '}
-          {scanState.stats.best < 0 ? 'yok' : `${(scanState.stats.best * 100).toFixed(0)}%`} (eşik{' '}
-          {(scanState.stats.threshold * 100).toFixed(0)}%)
-          {scanState.stats.firstError ? `\nİlk hata: ${scanState.stats.firstError}` : ''}
-        </Text>
       )}
 
       {matches.length > 0 && (
@@ -365,13 +315,6 @@ export default function ScanScreen() {
           {previewUri && (
             <>
               <Image source={{ uri: previewUri }} style={styles.previewImage} resizeMode="contain" />
-              <Button
-                label="Bu o — tanımaya ekle"
-                icon="checkmark-outline"
-                onPress={() => confirmMatch(previewUri)}
-                loading={confirming}
-                disabled={scanning}
-              />
               {preview?.remote && (
                 <Button
                   label={savedIds.has(preview.assetId) ? 'Galeriye kaydedildi' : 'Galeriye indir'}
