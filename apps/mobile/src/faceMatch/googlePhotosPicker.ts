@@ -62,7 +62,8 @@ export async function waitForSelection(
 /** Picker API baseUrl'i doğrudan erişilebilir değil, Authorization header + boyut parametresi gerekiyor. */
 export async function downloadPickedItem(item: PickedMediaItem, accessToken: string): Promise<string> {
   const destination = new File(Paths.cache, `gphotos-${item.id}.jpg`);
-  const file = await File.downloadFileAsync(`${item.baseUrl}=w512`, destination, {
+  // Grup fotoğraflarındaki küçük yüzler de seçilebilsin diye 512 yerine 1600 piksel.
+  const file = await File.downloadFileAsync(`${item.baseUrl}=w1600-h1600`, destination, {
     headers: { Authorization: `Bearer ${accessToken}` },
     idempotent: true,
   });

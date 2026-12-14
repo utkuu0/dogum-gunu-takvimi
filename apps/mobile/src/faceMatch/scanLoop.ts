@@ -1,4 +1,5 @@
 import { PermissionsAndroid, Platform } from 'react-native';
+import { File } from 'expo-file-system';
 import * as MediaLibrary from 'expo-media-library';
 import { getCachedScan, setCachedScan } from './db';
 import { bestSimilarity, createThumbnail, getAllFaceEmbeddings } from './faceMatch';
@@ -37,15 +38,24 @@ export async function matchGooglePhotosItems(
   items: PickedMediaItem[],
   references: number[][],
   threshold: number,
-  accessToken: string,
+  getAccessToken: () => Promise<string>,
   onProgress: (processed: number, total: number) => void
-): Promise<MatchItem[]> {
+): Promise<{ matches: MatchItem[]; failed: number }> {
   const found: MatchItem[] = [];
+  let failed = 0;
+  let accessToken = await getAccessToken();
 
   for (let i = 0; i < items.length; i++) {
     const item = items[i];
     try {
-      const localUri = await downloadPickedItem(item, accessToken);
+      let localUri: string;
+      try {
+        localUri = await downloadPickedItem(item, accessToken);
+      } catch {
+        // Uzun taramada token'ın süresi dolabilir: yenileyip bir kez daha dene.
+        accessToken = await getAccessToken();
+        localUri = await downloadPickedItem(item, accessToken);
+      }
       const embeddings = await getAllFaceEmbeddings(localUri);
 
       const similarity = bestSimilarity(references, embeddings);
@@ -65,15 +75,19 @@ export async function matchGooglePhotosItems(
           source: 'google-photos',
           remote: { baseUrl: item.baseUrl, mimeType: item.mimeType },
         });
+      } else {
+        // Eşleşmeyen kopyalar yüzlerce fotoğrafta önbelleği şişirmesin.
+        new File(localUri).delete();
       }
     } catch {
+      failed += 1;
       // Tek bir fotoğrafın indirilememesi/işlenememesi taramanın tamamını durdurmasın.
     }
 
     onProgress(i + 1, items.length);
   }
 
-  return found;
+  return { matches: found, failed };
 }
 
 export async function requestAndroidNotificationPermission(): Promise<void> {

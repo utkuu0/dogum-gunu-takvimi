@@ -152,30 +152,43 @@ export class PhotosService {
 
   async listPickedItems(userId: string, sessionId: string): Promise<PickedMediaItem[]> {
     const accessToken = await this.getValidAccessToken(userId);
+    const items: PickedMediaItem[] = [];
+    let pageToken: string | undefined;
 
-    const response = await fetch(
-      `${PICKER_API_BASE}/mediaItems?sessionId=${encodeURIComponent(sessionId)}&pageSize=100`,
-      { headers: { Authorization: `Bearer ${accessToken}` } }
-    );
+    // Google sayfa başına en fazla 100 öğe döner; seçilenlerin hepsi alınana kadar devam et.
+    do {
+      const query = new URLSearchParams({ sessionId, pageSize: '100' });
+      if (pageToken) query.set('pageToken', pageToken);
 
-    if (!response.ok) {
-      throw new BadGatewayException(`Seçilen fotoğraflar alınamadı (${response.status}).`);
-    }
+      const response = await fetch(`${PICKER_API_BASE}/mediaItems?${query.toString()}`, {
+        headers: { Authorization: `Bearer ${accessToken}` },
+      });
 
-    const body = (await response.json()) as {
-      mediaItems?: Array<{
-        id: string;
-        createTime: string;
-        mediaFile: { baseUrl: string; mimeType: string };
-      }>;
-    };
+      if (!response.ok) {
+        throw new BadGatewayException(`Seçilen fotoğraflar alınamadı (${response.status}).`);
+      }
 
-    return (body.mediaItems ?? []).map((item) => ({
-      id: item.id,
-      createTime: item.createTime,
-      baseUrl: item.mediaFile.baseUrl,
-      mimeType: item.mediaFile.mimeType,
-    }));
+      const body = (await response.json()) as {
+        mediaItems?: Array<{
+          id: string;
+          createTime: string;
+          mediaFile: { baseUrl: string; mimeType: string };
+        }>;
+        nextPageToken?: string;
+      };
+
+      for (const item of body.mediaItems ?? []) {
+        items.push({
+          id: item.id,
+          createTime: item.createTime,
+          baseUrl: item.mediaFile.baseUrl,
+          mimeType: item.mediaFile.mimeType,
+        });
+      }
+      pageToken = body.nextPageToken;
+    } while (pageToken);
+
+    return items;
   }
 
   /** Mobil, baseUrl'den görsel indirirken bu access token'ı Authorization header'ında kullanmalı. */

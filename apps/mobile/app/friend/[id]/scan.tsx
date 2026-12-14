@@ -171,17 +171,15 @@ export default function ScanScreen() {
       }
 
       const threshold = await getMatchThreshold();
-      const accessToken = await getDownloadToken();
-
       updateScanEntry(id, {
         googlePhotosState: { phase: 'matching', processed: 0, total: items.length },
       });
 
-      const found = await matchGooglePhotosItems(
+      const { matches: found, failed } = await matchGooglePhotosItems(
         items,
         references,
         threshold,
-        accessToken,
+        getDownloadToken,
         (processed, total) => {
           updateScanEntry(id, { googlePhotosState: { phase: 'matching', processed, total } });
         }
@@ -190,6 +188,8 @@ export default function ScanScreen() {
       const others = getScanEntry(id).matches.filter((m) => m.source !== 'google-photos');
       updateScanEntry(id, {
         googlePhotosState: { phase: 'done' },
+        error:
+          failed > 0 ? `${items.length} fotoğraftan ${failed} tanesi indirilemedi veya işlenemedi.` : null,
         matches: [...others, ...found].sort((a, b) => b.similarity - a.similarity),
       });
     } catch (err) {
@@ -255,6 +255,11 @@ export default function ScanScreen() {
         style={styles.wide}
       />
 
+      <Text style={styles.backgroundHint}>
+        Telefonunda olmayan fotoğraflar (örneğin eski cihazındakiler) için Google Photos’tan seç. Açılan
+        ekranda kişinin adıyla arayıp fotoğrafları topluca işaretleyebilirsin.
+      </Text>
+
       {googlePhotosState.phase === 'connecting' && (
         <Text style={styles.progressText}>Google Photos yetkilendirmesi bekleniyor…</Text>
       )}
@@ -266,7 +271,8 @@ export default function ScanScreen() {
       )}
       {googlePhotosState.phase === 'matching' && (
         <Text style={styles.progressText}>
-          {googlePhotosState.processed} / {googlePhotosState.total} seçilen fotoğraf işleniyor…
+          {googlePhotosState.processed} / {googlePhotosState.total} seçilen fotoğraf işleniyor… Bitene
+          kadar uygulamayı açık tut.
         </Text>
       )}
 
