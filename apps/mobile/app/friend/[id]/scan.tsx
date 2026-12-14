@@ -164,7 +164,7 @@ export default function ScanScreen() {
       }
       updateScanEntry(id, {
         googlePhotosState: { phase: 'idle' },
-        error: err instanceof Error ? err.message : 'Google Photos taraması başarısız oldu.',
+        error: serverMessage(err) ?? 'Google Photos taraması başarısız oldu.',
       });
     }
   }
@@ -323,6 +323,13 @@ export default function ScanScreen() {
       </Modal>
     </ScrollView>
   );
+}
+
+/** Sunucunun gönderdiği açıklama varsa onu, yoksa hatanın kendi mesajını döner. */
+function serverMessage(err: unknown): string | undefined {
+  const data = (err as { response?: { data?: { message?: { message?: unknown } } } }).response?.data;
+  if (typeof data?.message?.message === 'string') return data.message.message;
+  return err instanceof Error ? err.message : undefined;
 }
 
 /** Küçük önizleme önbellekten silinmiş olabilir; o zaman asıl fotoğrafı göster. */

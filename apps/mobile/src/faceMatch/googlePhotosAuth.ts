@@ -1,13 +1,7 @@
-import { Platform } from 'react-native';
-import * as AuthSession from 'expo-auth-session';
 import { apiClient } from '../api/client';
+import { requestServerAuthCode } from '../auth/googleSignIn';
 
-const GOOGLE_DISCOVERY = {
-  authorizationEndpoint: 'https://accounts.google.com/o/oauth2/v2/auth',
-  tokenEndpoint: 'https://oauth2.googleapis.com/token',
-};
-
-const REDIRECT_URI = AuthSession.makeRedirectUri({ scheme: 'dogumgunu', path: 'google-photos-redirect' });
+const PICKER_SCOPE = 'https://www.googleapis.com/auth/photospicker.mediaitems.readonly';
 
 export class GooglePhotosAuthCancelledError extends Error {
   constructor() {
@@ -17,47 +11,15 @@ export class GooglePhotosAuthCancelledError extends Error {
 }
 
 /**
- * Not: Google Photos Picker API'nin dokümante edilmiş "photospicker.mediaitems.readonly"
- * scope'una göre yazıldı, gerçek Google kimlik bilgileriyle canlı test edilemedi.
- * GCP kurulumu yapılıp ilk denemede sorun çıkarsa Google'ın güncel dokümantasyonuyla
- * karşılaştırılması gerekir (bkz. README'deki "Google Photos" bölümü).
+ * Google'ın native giriş penceresiyle Photos izni alır ve tek kullanımlık yetki kodunu
+ * sunucuya yollar; token değişimi sunucuda Web client'ının gizli anahtarıyla yapılır.
  */
 export async function connectGooglePhotos(): Promise<void> {
-  const platform = Platform.OS === 'ios' ? 'ios' : 'android';
-  const clientId =
-    platform === 'ios'
-      ? process.env.EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID
-      : process.env.EXPO_PUBLIC_GOOGLE_ANDROID_CLIENT_ID;
-
-  if (!clientId) {
-    throw new Error(
-      `EXPO_PUBLIC_GOOGLE_${platform.toUpperCase()}_CLIENT_ID tanımlı değil (.env'e bak).`
-    );
-  }
-
-  const request = new AuthSession.AuthRequest({
-    clientId,
-    scopes: ['https://www.googleapis.com/auth/photospicker.mediaitems.readonly'],
-    redirectUri: REDIRECT_URI,
-    usePKCE: true,
-    extraParams: { access_type: 'offline', prompt: 'consent' },
-  });
-
-  const result = await request.promptAsync(GOOGLE_DISCOVERY);
-
-  if (result.type !== 'success' || !result.params.code) {
+  const serverAuthCode = await requestServerAuthCode([PICKER_SCOPE]);
+  if (!serverAuthCode) {
     throw new GooglePhotosAuthCancelledError();
   }
-
-  if (!request.codeVerifier) {
-    throw new Error('PKCE code verifier üretilemedi.');
-  }
-
-  await apiClient.post('/photos/authorize', {
-    code: result.params.code,
-    codeVerifier: request.codeVerifier,
-    platform,
-  });
+  await apiClient.post('/photos/authorize', { serverAuthCode });
 }
 
 export async function isGooglePhotosConnected(): Promise<boolean> {

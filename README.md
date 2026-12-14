@@ -267,10 +267,9 @@ Google'ın kendi arayüzünden **elle fotoğraf seçmesini** gerektiriyor — ci
 sessiz/otomatik bir tam kütüphane taraması artık mümkün değil. Bu yüzden akış şöyle:
 
 1. Arkadaş detayında **"☁️ Google Photos'tan Seç"** butonuna basılır.
-2. İlk kullanımda incremental authorization tetiklenir: `expo-auth-session` ile PKCE tabanlı bir OAuth
-   akışı, `photospicker.mediaitems.readonly` scope'unu ister (login'deki scope'lardan bağımsız, ayrı).
-   Alınan `code` + `codeVerifier` `POST /photos/authorize`'a gönderilir; backend bunu Google'ın token
-   endpoint'inde değiştirip access/refresh token'ları `GooglePhotosAuthorization` tablosunda saklar.
+2. İlk kullanımda native Google giriş penceresi `photospicker.mediaitems.readonly` iznini ister
+   (`offlineAccess` ile). Dönen `serverAuthCode` `POST /photos/authorize`'a gönderilir; backend bunu Web
+   client ID + secret ile değiştirip access/refresh token'ları `GooglePhotosAuthorization` tablosunda saklar.
 3. Backend `POST /photos/sessions` ile bir picker session'ı açar, dönen `pickerUri` tarayıcıda açılır
    (`expo-web-browser`). Kullanıcı Google'ın arayüzünde fotoğraf(lar) seçer.
 4. Uygulama `GET /photos/sessions/:id`'i session'ın `pollingConfig`'ine göre pollar; seçim tamamlanınca
@@ -280,26 +279,19 @@ sessiz/otomatik bir tam kütüphane taraması artık mümkün değil. Bu yüzden
    eşleştirme pipeline'ından geçirilir. Eşleşenler galeri sonuçlarıyla aynı grid'de ama 📱/☁️ ikonuyla
    kaynağı belli şekilde gösterilir.
 
-Backend'de PKCE code exchange **client secret gerektirmiyor** — Android/iOS OAuth client ID'leri (Web
-değil) public/secretsiz client tipinde olduğu için `GOOGLE_PHOTOS_REDIRECT_URI` + platform client ID'si
-yeterli (`apps/api/src/photos/photos.service.ts`).
-
 ### Google Cloud Console kurulumu
 
 1. [Google Cloud Console](https://console.cloud.google.com/) → aynı projede **APIs & Services → Library**
    → "Google Photos Picker API"yi ara ve etkinleştir.
-2. OAuth consent screen'de bu scope'u (`photospicker.mediaitems.readonly`) "sensitive scopes" listesine
-   eklemen gerekebilir — Google'ın verification süreci sürebilir (production'a çıkmadan önce, dev'de
-   test kullanıcıları için verification gerekmez).
-3. Adım 3'te oluşturduğun Android/iOS OAuth client ID'lerini kullan (yeni client ID gerekmiyor), ancak
-   bu client ID'lerin **Authorized redirect URI**'sine `dogumgunu://google-photos-redirect` eklemen gerekiyor
-   (Android/iOS tipi client'larda bu genelde paket adı/bundle ID doğrulamasıyla otomatik kabul edilir,
-   ama sorun çıkarsa GCP Console'da ilgili client'ın ayarlarını kontrol et).
-4. `apps/api/.env`'deki `GOOGLE_PHOTOS_REDIRECT_URI` ile `apps/mobile`'daki `AuthSession.makeRedirectUri`
-   çıktısının birebir eşleştiğinden emin ol (ikisi de `dogumgunu://google-photos-redirect`).
+2. OAuth consent screen'de `photospicker.mediaitems.readonly` scope'unu ekle. Uygulama "Testing"
+   durumundaysa kullanacak hesapları **test kullanıcısı** olarak ekle (bu durumda bağlantı 7 günde bir
+   yenilenmek zorunda; production'a çıkmak için Google doğrulaması gerekir).
+3. **Credentials** → mevcut **Web** client → client secret'ı kopyala → sunucudaki `.env`'e
+   `GOOGLE_WEB_CLIENT_SECRET=...` olarak yaz (production: `infra/.env`). Secret'ı mobil tarafa koyma,
+   commit etme. Yeni client ID ya da redirect URI gerekmiyor.
 
 **Dürüstlük notu:** Bu özellik (backend'deki Picker API çağrıları, token exchange, mobildeki
-`expo-auth-session` akışı) Google'ın dokümante ettiği REST şemasına göre yazıldı ama **gerçek Google
+native giriş akışı) Google'ın dokümante ettiği REST şemasına göre yazıldı ama **gerçek Google
 kimlik bilgileriyle canlı test edilemedi** — Picker API göreceli yeni, şema küçük detaylarda
 (alan adları, response şekli) değişmiş olabilir. GCP kurulumu yapılıp ilk denemede hata alınırsa
 Google'ın güncel dokümantasyonuyla (`https://developers.google.com/photos/picker`) karşılaştırılması

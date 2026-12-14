@@ -1,10 +1,11 @@
 import { BadGatewayException, BadRequestException, Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { OAuth2Client } from 'google-auth-library';
+import { type Credentials, OAuth2Client } from 'google-auth-library';
 import { PrismaService } from '../prisma/prisma.service';
 import { AuthorizePhotosDto } from './dto/authorize-photos.dto';
 
 const PICKER_API_BASE = 'https://photospicker.googleapis.com/v1';
+const PICKER_SCOPE = 'https://www.googleapis.com/auth/photospicker.mediaitems.readonly';
 
 export interface PickerSession {
   id: string;
@@ -27,40 +28,39 @@ export class PhotosService {
     private readonly configService: ConfigService
   ) {}
 
-  private clientIdForPlatform(platform: 'ios' | 'android'): string {
-    const key = platform === 'ios' ? 'GOOGLE_IOS_CLIENT_ID' : 'GOOGLE_ANDROID_CLIENT_ID';
-    return this.configService.getOrThrow<string>(key);
+  /** Mobildeki serverAuthCode Web client'ı için üretilir; değişim de onunla yapılır. */
+  private createOAuthClient(): OAuth2Client {
+    return new OAuth2Client({
+      clientId: this.configService.getOrThrow<string>('GOOGLE_WEB_CLIENT_ID'),
+      clientSecret: this.configService.getOrThrow<string>('GOOGLE_WEB_CLIENT_SECRET'),
+    });
   }
 
   async authorize(userId: string, dto: AuthorizePhotosDto): Promise<void> {
-    const client = new OAuth2Client({
-      clientId: this.clientIdForPlatform(dto.platform),
-      redirectUri: this.configService.getOrThrow<string>('GOOGLE_PHOTOS_REDIRECT_URI'),
-    });
-
-    const { tokens } = await exchangeAuthorizationCode(client, dto.code, dto.codeVerifier);
+    const { tokens } = await exchangeAuthorizationCode(this.createOAuthClient(), dto.serverAuthCode);
 
     if (!tokens.access_token || !tokens.expiry_date) {
       throw new BadRequestException('Google beklenen token bilgilerini döndürmedi.');
     }
+    if (!tokens.scope?.split(' ').includes(PICKER_SCOPE)) {
+      throw new BadRequestException('Google Photos izni verilmedi. Tekrar deneyip izni onayla.');
+    }
 
     const existing = await this.prisma.googlePhotosAuthorization.findUnique({ where: { userId } });
+    const refreshToken = tokens.refresh_token ?? existing?.refreshToken;
+    if (!refreshToken) {
+      throw new BadRequestException('Google kalıcı erişim anahtarı döndürmedi, tekrar dene.');
+    }
 
+    const data = {
+      accessToken: tokens.access_token,
+      refreshToken,
+      expiryDate: new Date(tokens.expiry_date),
+    };
     await this.prisma.googlePhotosAuthorization.upsert({
       where: { userId },
-      create: {
-        userId,
-        accessToken: tokens.access_token,
-        // İlk yetkilendirmede refresh_token gelir; sonraki incremental çağrılarda
-        // gelmeyebilir (Google zaten var olanı geçerli sayar).
-        refreshToken: tokens.refresh_token ?? '',
-        expiryDate: new Date(tokens.expiry_date),
-      },
-      update: {
-        accessToken: tokens.access_token,
-        refreshToken: tokens.refresh_token ?? existing?.refreshToken,
-        expiryDate: new Date(tokens.expiry_date),
-      },
+      create: { userId, ...data },
+      update: data,
     });
   }
 
@@ -82,10 +82,22 @@ export class PhotosService {
       return record.accessToken;
     }
 
-    const client = new OAuth2Client();
+    const client = this.createOAuthClient();
     client.setCredentials({ refresh_token: record.refreshToken });
 
-    const { credentials } = await refreshOAuthToken(client);
+    let credentials: Credentials;
+    try {
+      ({ credentials } = await client.refreshAccessToken());
+    } catch (err) {
+      if (!isInvalidGrant(err)) {
+        throw new BadGatewayException('Google Photos token yenilenemedi, biraz sonra tekrar dene.');
+      }
+      // İzin iptal edilmiş ya da süresi dolmuş (test modunda 7 gün): kaydı sil ki yeniden bağlanılsın.
+      await this.prisma.googlePhotosAuthorization.delete({ where: { userId } });
+      throw new BadRequestException(
+        'Google Photos bağlantısının süresi dolmuş. Butona tekrar basıp yeniden bağlan.'
+      );
+    }
 
     if (!credentials.access_token || !credentials.expiry_date) {
       throw new BadGatewayException('Google token yenileme beklenen bilgileri döndürmedi.');
@@ -172,18 +184,15 @@ export class PhotosService {
   }
 }
 
-async function exchangeAuthorizationCode(client: OAuth2Client, code: string, codeVerifier: string) {
+async function exchangeAuthorizationCode(client: OAuth2Client, code: string) {
   try {
-    return await client.getToken({ code, codeVerifier });
+    return await client.getToken(code);
   } catch {
     throw new BadRequestException('Google Photos yetkilendirme kodu doğrulanamadı.');
   }
 }
 
-async function refreshOAuthToken(client: OAuth2Client) {
-  try {
-    return await client.refreshAccessToken();
-  } catch {
-    throw new BadGatewayException('Google Photos token yenilenemedi, tekrar yetkilendirme gerekebilir.');
-  }
+function isInvalidGrant(err: unknown): boolean {
+  const data = (err as { response?: { data?: { error?: string } } }).response?.data;
+  return data?.error === 'invalid_grant';
 }
